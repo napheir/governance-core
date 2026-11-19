@@ -1,6 +1,6 @@
 # Contract: Ownership of agent content in multi-agent projects
 
-**Version**: 1.3.0
+**Version**: 1.4.0
 **Status**: active
 **Owner**: core
 **Consumers**:
@@ -49,6 +49,7 @@ In a multi-agent project each agent works in its own clone and shares one `share
   1. it matches the allow rules and not the deny rules; or
   2. its tip blob is a version of that path committed in core history; or
   3. it is deleted at the tip and absent at the core ref's tip.
+- **Execution files** (`contracts/execution_files.md`, P-0140) never pass by rule 1: a changed role file, command, skill, hook or settings file passes only by rule 2 or 3. Their violations carry `"kind"` (the execution-file kind).
 
 **Output.**
 - Exit 0 means no violation; exit 1 means at least one; exit 2 means the audit could not run.
@@ -62,6 +63,7 @@ In a multi-agent project each agent works in its own clone and shares one `share
 ```
 
 - `owners` lists the agents whose allow rules (from the core ref) cover the path. It is empty for a path nobody owns.
+- `kind` appears only on an execution file's violation (1.4.0).
 
 **Callers.**
 - `/sync-repos` runs the audit for each clone after the fetch and before the merge. A clone with violations is not synced; the others continue.
@@ -208,6 +210,7 @@ A journal line that merely ends at B does not explain the change.
 SemVer. Minor = a new optional field or a new notice kind. Major = a change to the partition rule, the journal chain or the report schema (needs a `proposals/` entry).
 
 **Changes.**
+- **1.4.0** (P-0140): the branch audit no longer passes an execution file (`contracts/execution_files.md` §1) by the allow rules; only core content or a deletion absent at the core tip passes. Its violation carries `kind`.
 - **1.3.0** (P-0138): shell writes are journaled.
   - Bash targets that scope-guard's parser finds are captured before the command and journaled after it (`via: "bash"`, `op: "bash"`), on PostToolUse and on PostToolUseFailure.
   - The parser moved into `_guard_common` (`shell_write_targets`), so blocking and journaling read a command the same way.

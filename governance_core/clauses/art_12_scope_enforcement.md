@@ -23,8 +23,11 @@ Scope 外的文件对 agent 为**只读**（可通过 Read/Grep/Glob 访问，�
 - 唯一例外：core agent 从 `agent-core/` 工作目录启动时，可按需修改所有仓库
 - **agent 身份**由其 clone 目录对照 `.governance/config.json` 的 `agents[].clone_dir` 确定，与检出的分支无关；
   身份无法解析时，写操作一律拦截（P-0129）
-- 非 core agent 不得修改定义自身执行机制的文件：`.claude/hooks/**`、`.claude/settings.json`、
-  `.claude/settings.local.json`
+- 非 core agent 不得修改**执行文件**，即决定 Claude Code 为它执行什么的文件。用 Edit/Write 或 shell 写都不行，允许清单也放行不了。这些文件包括：
+  - 自身的守卫与接线：`.claude/hooks/**`、`.claude/settings.json`、`.claude/settings.local.json`；
+  - Claude Code 会加载并可能执行的定义：`.claude/agents/**`、`.claude/commands/**`、`.claude/workflows/**`、任何 `SKILL.md`、`.mcp.json`、嵌套的 `.claude/` 目录。
+
+  完整清单、检测和例外配置见 `contracts/execution_files.md`（P-0140）。业务 agent 的角色文件由 core 代改。
 
 ### 第3款 技术执行机制（四层 + 一层）
 
@@ -39,6 +42,7 @@ Scope 外的文件对 agent 为**只读**（可通过 Read/Grep/Glob 访问，�
   - **事后检测**：Layer 6 由 core 运行的分支审计（`check_scope.py --audit-branch`）。允许规则取自 core ref，审计在 core 仓库内进行，被审计的 agent 无法影响结果。
   - 所有 agent 以同一个 OS 用户运行，本地 hook 拦不住执意写文件的进程。因此本条的保证是：常规路径事前拦截，绕过者必被查出并通知受影响的 agent。
     shared_state 的分区与通知见 `contracts/shared_state_ownership.md`。
+  - 执行文件另有一道检测：core 的 `/wrap-up` 运行 `sync_infra`，发现守卫被改、或定义文件带执行内容而未经 owner 认可时报 FAIL（`contracts/execution_files.md` §4）。
 - **会话边界防御**（1 层用户全局）保证任何 cwd 启动的 Claude session
   不能跨项目越界写：Layer 5 session-boundary-guard hook
   (`~/.claude/hooks/`)，default-deny 边界外路径，critical paths
