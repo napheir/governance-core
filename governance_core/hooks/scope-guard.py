@@ -5,12 +5,16 @@ Intercepts Bash tool calls and blocks commands that target paths
 outside the current agent's scope. Auto-detects current repo from
 hook file location to avoid false-positive blocking of own-repo paths.
 
-Three enforcement layers (for non-core agents):
+Enforcement layers (for non-core agents):
   1. Cross-repo blocking: commands referencing other agent repos
   2. --no-verify blocking: prevents bypassing pre-commit scope checks
   3. Python write blocking: detects file write operations in python -c
      commands, forces agents to use Edit/Write tools (which are guarded
      by edit-write-guard.py)
+  4. shared_state partitions (P-0135)
+  5. Execution files (P-0140, contracts/execution_files.md): a parsed write
+     target that is one of the clone's guards, its hook wiring, or a
+     definition Claude Code loads and may execute
 
 Config-derived role detection (P-0129, via _guard_common): the clone this
 hook is installed in is matched against .governance/config.json
@@ -44,6 +48,7 @@ try:
         own_repo_pattern,
         shared_state_access as _shared_state_access,
         shell_write_targets as _write_targets,
+        execution_target_kind as _execution_target_kind,
     )
 except ImportError as exc:
     sys.stderr.write(
@@ -172,6 +177,21 @@ def _check_shared_state_writes(command, role, cwd):
                "governance libs; another agent's items change through its owner.")
 
 
+def _check_execution_writes(command, role, cwd):
+    """Block shell writes to this clone's execution files (P-0140,
+    contracts/execution_files.md §2): its guards and hook wiring, and the
+    agent / command / skill / workflow / MCP definitions Claude Code loads."""
+    for target in _write_targets(command, cwd):
+        kind = _execution_target_kind(target, _REPO_ROOT)
+        if kind is None:
+            continue
+        _block(role, "Bash command BLOCKED",
+               f"This command writes {target}, an execution file ({kind}).\n"
+               "It decides what Claude Code runs for an agent; only core\n"
+               "changes it (contracts/execution_files.md). Ask core for the\n"
+               "change, or file a proposal with handoff_to: core.")
+
+
 def _check_python_writes(command, role):
     """Block Python file write operations for non-core agents.
 
@@ -232,6 +252,9 @@ def main():
     has_cwd = "cwd" in data and isinstance(data["cwd"], str) and data["cwd"]
     cwd = data["cwd"] if has_cwd else _REPO_ROOT
     _check_shared_state_writes(command, role, cwd)
+
+    # --- Layer 5: execution files (P-0140) ---
+    _check_execution_writes(command, role, cwd)
 
     sys.exit(0)
 

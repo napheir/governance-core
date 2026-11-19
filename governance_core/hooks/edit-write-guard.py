@@ -26,9 +26,10 @@ _guard_common): the clone this hook is installed in is matched against
   any other agent <name>  -> <name> (restricted by <name>.allow.txt)
   unresolvable identity   -> blocked (fail-closed; run governance-core doctor)
 
-Non-core agents may write their own .claude/ working files but never the
-files that define their enforcement: .claude/hooks/** and
-.claude/settings{,.local}.json (P-0129 F8).
+Non-core agents may write their own .claude/ working files but never an
+execution file -- their guards and hook wiring, or a definition Claude Code
+loads and may execute (agents, commands, workflows, SKILL.md, .mcp.json,
+nested .claude/; P-0129 F8, P-0140, contracts/execution_files.md).
 
 Exit codes:
   0 = allow
@@ -56,6 +57,7 @@ try:
         identity_failure as _identity_failure,
         block as _block_shared,
         shared_state_access as _shared_state_access,
+        execution_target_kind as _execution_target_kind,
     )
 except ImportError as exc:
     sys.stderr.write(
@@ -73,12 +75,6 @@ except ImportError as exc:
 
 # Cache for allow rules (loaded once per hook invocation)
 _allow_cache = {}
-
-
-# P-0129 F8: files that define a clone's own enforcement. Non-core agents
-# may not write them, even though the rest of .claude/ is theirs.
-_SELF_PROTECTED_PREFIXES = (".claude/hooks/",)
-_SELF_PROTECTED_FILES = {".claude/settings.json", ".claude/settings.local.json"}
 
 
 def _detect_role() -> str:
@@ -115,12 +111,6 @@ def _check_shared_state(target: str, file_path: str, role: str) -> None:
         "config shared_state_partitions. Change another agent's proposal\n"
         "through its owner (or core); use tools/proposal_lib.py for your own."
     )
-
-
-def _is_self_protected(rel_path: str) -> bool:
-    """Return True if `rel_path` is a guard / hook-wiring file of this clone."""
-    return (rel_path in _SELF_PROTECTED_FILES
-            or any(rel_path.startswith(p) for p in _SELF_PROTECTED_PREFIXES))
 
 
 def _load_allow_rules(role: str) -> list:
@@ -769,6 +759,21 @@ def main() -> None:
             "Diagnose: governance-core doctor --project-root <this clone>"
         )
 
+    # P-0129 F8 / P-0140: execution files (contracts/execution_files.md) are
+    # core's, whatever the allow rules say -- checked first, so no later layer
+    # can let one through.
+    kind = _execution_target_kind(target, repo)
+    if kind is not None:
+        _block(
+            f"Edit/Write BLOCKED (execution file: {kind}, role={role})",
+            f"Target: {file_path}\n"
+            f"Role:   {role}\n\n"
+            "This file decides what Claude Code runs for an agent (its guards\n"
+            "and hook wiring, or an agent / command / skill / workflow / MCP\n"
+            "definition). Only core changes it (contracts/execution_files.md).\n"
+            "Ask core for the change, or file a proposal with handoff_to: core."
+        )
+
     # shared_state (config shared_state_root): only the agent's own partitions
     # (P-0135). Writers there must still use filelock + atomic replace.
     _check_shared_state(target, file_path, role)
@@ -787,19 +792,8 @@ def main() -> None:
     # Layer 2: Scope allowlist (within repo)
     rel_path = os.path.relpath(target, repo).replace("\\", "/")
 
-    # P-0129 F8: a non-core agent must not rewrite or unwire its own guards.
-    if _is_self_protected(rel_path):
-        _block(
-            f"Edit/Write BLOCKED (guard self-protection, role={role})",
-            f"Target: {rel_path}\n"
-            f"Role:   {role}\n\n"
-            ".claude/hooks/** and .claude/settings{,.local}.json define this\n"
-            "clone's enforcement; only core changes them (governance-core\n"
-            "upgrade). Request the change via a proposal with\n"
-            "handoff_to: core."
-        )
-
-    # The rest of .claude/ is writable by the agent working in this repo
+    # The rest of .claude/ (not an execution file, checked above) is writable
+    # by the agent working in this repo
     if rel_path.startswith(".claude/") or rel_path == ".claude":
         sys.exit(0)
 

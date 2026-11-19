@@ -29,6 +29,10 @@ core content -- identical to the core ref, or staged as MERGE_HEAD has it
 with no merged-in commit outside core history touching it. Files another
 agent's commits bring in are rejected as IMPORTED_OUT_OF_SCOPE.
 
+Execution files (P-0140, contracts/execution_files.md) never pass by the
+allow rules, in either mode: a business change to a role file, command,
+skill, hook or settings file passes only as core content.
+
 --merge-commit runs for an automatic (conflict-free) merge commit, which
 never runs pre-commit. git writes MERGE_HEAD only after that hook, so a
 merge import cannot be attributed there: scope-external files not identical
@@ -381,8 +385,11 @@ def audit_branch(agent: str, ref: str, core_ref: str, other_agents: list) -> dic
 
     A path changed since merge-base(core_ref, ref) passes when it matches the
     agent's allow rules (minus deny), when its tip blob is a version core
-    committed, or when it is deleted and absent at the core tip.
+    committed, or when it is deleted and absent at the core tip. An
+    execution file (P-0140) never passes by the allow rules; its violation
+    carries "kind".
     """
+    kind_of = _load_guard_common().execution_file_kind
     base = _git("merge-base", core_ref, ref, check=False)
     if not base:
         raise AuditError(f"no merge-base between {core_ref} and {ref}")
@@ -392,7 +399,8 @@ def audit_branch(agent: str, ref: str, core_ref: str, other_agents: list) -> dic
     tokens = [t for t in raw.split("\0") if t]
     changes = list(zip(tokens[0::2], tokens[1::2]))
     suspect = [(st, p) for st, p in changes
-               if is_under(p, deny) or not is_under(p, allow)]
+               if is_under(p, deny) or not is_under(p, allow)
+               or kind_of(p) is not None]
     history = _core_blobs(core_ref, [p for st, p in suspect if st != "D"])
     violations = []
     for status, path in suspect:
@@ -410,6 +418,9 @@ def audit_branch(agent: str, ref: str, core_ref: str, other_agents: list) -> dic
             "commits": [c for c in log.split("\n") if c.strip()],
             "owners": _path_owners(core_ref, path, other_agents),
         })
+        kind = kind_of(path)
+        if kind is not None:
+            violations[-1]["kind"] = kind
     return {"schema": 1, "agent": agent, "ref": ref, "base": base,
             "core_ref": core_ref, "violations": violations}
 
@@ -426,7 +437,8 @@ def _print_audit(report: dict) -> None:
           f"{report['base'][:12]} (rules from {report['core_ref']}):\n")
     for v in report["violations"]:
         owners = f"  owner: {', '.join(v['owners'])}" if v["owners"] else ""
-        print(f"  - [{v['status']}] {v['path']}{owners}")
+        kind = f"  execution file: {v['kind']}" if "kind" in v else ""
+        print(f"  - [{v['status']}] {v['path']}{owners}{kind}")
         for c in v["commits"][:5]:
             print(f"      {c}")
         if len(v["commits"]) > 5:
@@ -507,6 +519,12 @@ def main():
 
     for f in files:
         f = f.replace("\\", "/")
+        # P-0140: an execution file passes only as core content.
+        kind = guard_common.execution_file_kind(f)
+        if kind is not None:
+            if not same_as_core(f, args.staged_only, core_ref):
+                violations.append((f, f"EXECUTION_FILE({kind})"))
+            continue
         # Shared governance files reach agent branches through core merges.
         # Identical to core, they are not an agent-owned modification.
         if (

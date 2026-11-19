@@ -266,3 +266,63 @@ def _scope_guard():
 ])
 def test_scope_guard_detects_hook_bypass(command: str, bypass: bool) -> None:
     assert _scope_guard()._bypasses_commit_hooks(command) is bypass
+
+
+# --- execution files (P-0140, contracts/execution_files.md) ------------------
+
+_ROLE = ".claude/agents/platform-specialist.md"
+
+
+def _allow_role_file(p: dict) -> None:
+    """Core grants platform its role file in the allow rules; platform syncs."""
+    _commit(p["core"], {"agent_rules/platform.allow.txt": f"services/platform/\n{_ROLE}\n",
+                        _ROLE: "---\nname: platform-specialist\n---\nv1\n"},
+            "core: role file")
+    _git(p["platform"], "fetch", "-q", "origin")
+    _git(p["platform"], "merge", "-q", "--no-ff", "-m", "sync", "origin/master")
+
+
+def test_execution_file_in_allow_rules_is_reported(project: dict) -> None:
+    _allow_role_file(project)
+    _commit(project["platform"],
+            {_ROLE: "---\nname: platform-specialist\nhooks: {}\n---\nv2\n"},
+            "edit my role", "-n")
+    rc, report = _from_core(project)
+    assert rc == 1, report
+    (v,) = report["violations"]
+    assert v["path"] == _ROLE and v["kind"] == "agent"
+
+
+def test_core_authored_execution_file_passes(project: dict) -> None:
+    _allow_role_file(project)
+    _commit(project["platform"], {"services/platform/app.py": "c\n"}, "own work")
+    rc, report = _from_core(project)
+    assert rc == 0, report
+
+
+def test_pre_commit_refuses_execution_file(project: dict) -> None:
+    _allow_role_file(project)
+    _write(project["platform"], _ROLE, "changed\n")
+    _git(project["platform"], "add", _ROLE)
+    rc, out = _audit(project["platform"], "--staged-only")
+    assert rc == 1 and "EXECUTION_FILE(agent)" in out, out
+
+
+def test_pre_commit_passes_core_version_of_execution_file(project: dict) -> None:
+    _allow_role_file(project)
+    _commit(project["core"], {_ROLE: "---\nname: platform-specialist\n---\nv2\n"},
+            "core: role v2")
+    _git(project["platform"], "fetch", "-q", "origin")
+    _git(project["platform"], "checkout", "origin/master", "--", _ROLE)
+    rc, out = _audit(project["platform"], "--staged-only")
+    assert rc == 0, out
+
+
+def test_merge_of_core_execution_file_passes_pre_commit(project: dict) -> None:
+    _allow_role_file(project)
+    _commit(project["core"], {".claude/commands/x.md": "---\ndescription: x\n---\n"},
+            "core: command")
+    _git(project["platform"], "fetch", "-q", "origin")
+    _git(project["platform"], "merge", "-q", "--no-ff", "--no-commit", "origin/master")
+    rc, out = _audit(project["platform"], "--staged-only")
+    assert rc == 0, out

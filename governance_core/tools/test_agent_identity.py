@@ -205,11 +205,12 @@ def test_business_edit_of_sibling_clone_is_blocked(project: Path) -> None:
     ".claude/settings.local.json",
 ])
 def test_business_cannot_edit_own_guard(project: Path, rel: str) -> None:
-    """F8: enforcement files are not part of the agent's writable .claude/."""
+    """F8: enforcement files are not part of the agent's writable .claude/
+    (P-0140: they are execution files, contracts/execution_files.md)."""
     clone = project / "agent-platform"
     res = _edit(clone, clone / rel)
     assert res.returncode == 2, res.stderr
-    assert "self-protection" in res.stderr
+    assert "execution file" in res.stderr
 
 
 def test_business_can_edit_other_claude_files(project: Path) -> None:

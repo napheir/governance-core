@@ -388,6 +388,105 @@ def shell_write_targets(command: str, cwd: str) -> list:
             for base, t in targets]
 
 
+# P-0140 (contracts/execution_files.md): files that decide what Claude Code
+# runs for an agent -- its guards and their wiring, and the definitions Claude
+# Code loads and may execute from. Non-core agents never write them.
+EXECUTION_FILES = {
+    ".claude": "guard",
+    ".claude/settings.json": "guard",
+    ".claude/settings.local.json": "guard",
+    ".claude/skills": "skill",
+    ".mcp.json": "mcp",
+}
+EXECUTION_TREES = (
+    (".claude/hooks", "guard"),
+    (".claude/agents", "agent"),
+    (".claude/commands", "command"),
+    (".claude/workflows", "workflow"),
+)
+# gc's learned skills are flat .md files; Claude Code loads a skill only from
+# .claude/skills/<name>/SKILL.md, so learned/ stays writable except SKILL.md.
+LEARNED_SKILLS_DIR = "learned"
+EXECUTION_FRONTMATTER_KEYS = ("hooks", "mcpservers", "permissionmode", "allowed-tools")
+_FRONTMATTER_KEY = re.compile(r"""^["']?([A-Za-z][\w-]*)["']?\s*:""")
+_INLINE_INJECTION = re.compile(r"(?<![`\\])!`[^`\n]+`")
+_FENCED_INJECTION = re.compile(r"^\s*```!", re.MULTILINE)
+
+
+def execution_file_kind(rel: str):
+    """Execution-file kind of clone-relative path `rel`, or None.
+
+    Kinds: guard / agent / command / workflow / skill / mcp / nested
+    (contracts/execution_files.md §1). Compared case-insensitively; on Windows
+    trailing dots and spaces of each component are dropped, as the file system
+    drops them. A path outside the clone ('..') is None.
+    """
+    parts = [p for p in rel.replace("\\", "/").lower().split("/") if p not in ("", ".")]
+    if os.name == "nt":
+        parts = [p if p == ".." else (p.rstrip(". ") or p) for p in parts]
+    if not parts or parts[0] == "..":
+        return None
+    path = "/".join(parts)
+    if path in EXECUTION_FILES:
+        return EXECUTION_FILES[path]
+    for tree, kind in EXECUTION_TREES:
+        if path == tree or path.startswith(tree + "/"):
+            return kind
+    if parts[0] != ".claude" and ".claude" in parts[1:]:
+        return "nested"
+    if parts[:2] == [".claude", "skills"]:
+        below = parts[2:]
+        if below[-1] == "skill.md":
+            return "skill"
+        if len(below) >= 2 and below[0] != LEARNED_SKILLS_DIR:
+            return "skill"
+    return None
+
+
+def execution_target_kind(target: str, repo_root: str = ""):
+    """Execution-file kind a write to absolute `target` would hit in this
+    clone, or None (also for a target outside the clone).
+
+    realpath on both sides resolves symlinks and Windows short names, so an
+    alias of .claude/ cannot hide the target.
+    """
+    root = os.path.realpath(_root(repo_root))
+    tgt = os.path.realpath(native_path(target))
+    root_cmp, tgt_cmp = os.path.normcase(root), os.path.normcase(tgt)
+    if not tgt_cmp.startswith(root_cmp.rstrip(os.sep) + os.sep):
+        return None
+    return execution_file_kind(tgt[len(root):].lstrip("\\/"))
+
+
+def execution_markers(text: str, kind: str) -> list:
+    """Execution markers in a definition file's text (contracts/execution_files.md §3).
+
+    Frontmatter keys hooks / mcpServers / permissionMode / allowed-tools for
+    kinds agent, command and skill; ``!`cmd` `` and ```! blocks for command
+    and skill. Returns the markers found, in order, without duplicates.
+    """
+    lines = text.lstrip("﻿").replace("\r\n", "\n").split("\n")
+    found = []
+    body = lines
+    if lines and lines[0].strip() == "---":
+        for i in range(1, len(lines)):
+            if lines[i].strip() == "---":
+                if kind in ("agent", "command", "skill"):
+                    for line in lines[1:i]:
+                        m = _FRONTMATTER_KEY.match(line)
+                        if m and m.group(1).lower() in EXECUTION_FRONTMATTER_KEYS:
+                            found.append(m.group(1))
+                body = lines[i + 1:]
+                break
+    if kind in ("command", "skill"):
+        rest = "\n".join(body)
+        if _INLINE_INJECTION.search(rest):
+            found.append("!`cmd`")
+        if _FENCED_INJECTION.search(rest):
+            found.append("```!")
+    return list(dict.fromkeys(found))
+
+
 def block(guard_name: str, reason: str, detail: str) -> None:
     """Print a uniform block banner to stderr and sys.exit(2).
 

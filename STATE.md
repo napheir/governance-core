@@ -17,6 +17,17 @@ an initial copy; `rotate_state.py` ships in `tools/`).
 - 改动摘要 / 涉及文件 / 关键决策 / 测试结果
 -->
 
+### 2026-11-19 — P-0140 第 0、1 阶段（本地提交，未推送）
+
+- **第 0 阶段**：新契约 `contracts/execution_files.md` 1.0.0；Art.12 条款第 2、3 款更新；`shared_state_ownership.md` 升到 1.4.0。
+- **第 1 阶段**：更多决定 agent 工具和行为的文件改为只许 core 修改。
+  - 两个守卫和 check_scope 共用 `_guard_common` 里的同一个判定函数。
+  - 新测试 `test_execution_files.py` 100 个，分支审计测试加了 5 个。
+  - 对照 0.53.0 的代码跑，82 个新测试失败（说明测到了新行为）。
+  - 全套 674 个通过，command-guard 42/42，doctor 正常。
+- 这几个提交在发布前都不推送，细节在 P-0140。
+- 实施中发现一个超出已批范围的相关问题，已交 owner 决定。
+
 ### 2026-11-19 — P-0139 结案归档；P-0140 批准
 
 - **P-0139**：owner 在本会话亲口确认决策卡"好用"。按实施提交 d9e4256 标为 implemented，并归档到 `proposals/_archive/2026/`。对照检查：范围内的文件都改到了，范围外只多了版本号和 STATE。
