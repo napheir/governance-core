@@ -25,7 +25,8 @@ Scope 外的文件对 agent 为**只读**（可通过 Read/Grep/Glob 访问，�
   身份无法解析时，写操作一律拦截（P-0129）
 - 非 core agent 不得修改**执行文件**，即决定 Claude Code 为它执行什么的文件。用 Edit/Write 或 shell 写都不行，允许清单也放行不了。这些文件包括：
   - 自身的守卫与接线：`.claude/hooks/**`、`.claude/settings.json`、`.claude/settings.local.json`；
-  - Claude Code 会加载并可能执行的定义：`.claude/agents/**`、`.claude/commands/**`、`.claude/workflows/**`、任何 `SKILL.md`、`.mcp.json`、嵌套的 `.claude/` 目录。
+  - Claude Code 会加载并可能执行的定义：`.claude/agents/**`、`.claude/commands/**`、`.claude/workflows/**`、任何 `SKILL.md`、`.mcp.json`、嵌套的 `.claude/` 目录；
+  - 用户级 `~/.claude/` 下的同类文件，以及那里的插件和 Claude Code 自己的 shell 与会话状态。`~/.claude/` 下的其余文件（如项目记忆）照常可写。
 
   完整清单、检测和例外配置见 `contracts/execution_files.md`（P-0140）。业务 agent 的角色文件由 core 代改。
 

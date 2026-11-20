@@ -404,6 +404,17 @@ EXECUTION_TREES = (
     (".claude/commands", "command"),
     (".claude/workflows", "workflow"),
 )
+# The same definitions under the user-level ~/.claude/ reach every project on
+# the machine, and user-level agent hooks run without the folder-trust prompt.
+# Claude Code also runs from its own state there: plugins (hooks, MCP servers,
+# agents), the shell snapshot sourced before each Bash command, the session
+# env files and the session daemon.
+USER_EXECUTION_TREES = (
+    (".claude/plugins", "plugin"),
+    (".claude/shell-snapshots", "harness"),
+    (".claude/session-env", "harness"),
+    (".claude/daemon", "harness"),
+)
 # gc's learned skills are flat .md files; Claude Code loads a skill only from
 # .claude/skills/<name>/SKILL.md, so learned/ stays writable except SKILL.md.
 LEARNED_SKILLS_DIR = "learned"
@@ -411,6 +422,15 @@ EXECUTION_FRONTMATTER_KEYS = ("hooks", "mcpservers", "permissionmode", "allowed-
 _FRONTMATTER_KEY = re.compile(r"""^["']?([A-Za-z][\w-]*)["']?\s*:""")
 _INLINE_INJECTION = re.compile(r"(?<![`\\])!`[^`\n]+`")
 _FENCED_INJECTION = re.compile(r"^\s*```!", re.MULTILINE)
+
+
+def _norm_parts(rel: str) -> list:
+    """Lower-cased components of relative path `rel`; on Windows each loses
+    trailing dots and spaces, as the file system drops them."""
+    parts = [p for p in rel.replace("\\", "/").lower().split("/") if p not in ("", ".")]
+    if os.name == "nt":
+        parts = [p if p == ".." else (p.rstrip(". ") or p) for p in parts]
+    return parts
 
 
 def execution_file_kind(rel: str):
@@ -421,9 +441,7 @@ def execution_file_kind(rel: str):
     trailing dots and spaces of each component are dropped, as the file system
     drops them. A path outside the clone ('..') is None.
     """
-    parts = [p for p in rel.replace("\\", "/").lower().split("/") if p not in ("", ".")]
-    if os.name == "nt":
-        parts = [p if p == ".." else (p.rstrip(". ") or p) for p in parts]
+    parts = _norm_parts(rel)
     if not parts or parts[0] == "..":
         return None
     path = "/".join(parts)
@@ -443,19 +461,48 @@ def execution_file_kind(rel: str):
     return None
 
 
-def execution_target_kind(target: str, repo_root: str = ""):
-    """Execution-file kind a write to absolute `target` would hit in this
-    clone, or None (also for a target outside the clone).
+def user_execution_file_kind(rel: str):
+    """Execution-file kind of `rel`, a path relative to the user's home, or None.
 
-    realpath on both sides resolves symlinks and Windows short names, so an
-    alias of .claude/ cannot hide the target.
+    Only ~/.claude/ counts (contracts/execution_files.md §1): the clone kinds
+    apply there too, plus USER_EXECUTION_TREES (plugin / harness).
     """
-    root = os.path.realpath(_root(repo_root))
-    tgt = os.path.realpath(native_path(target))
-    root_cmp, tgt_cmp = os.path.normcase(root), os.path.normcase(tgt)
+    parts = _norm_parts(rel)
+    if not parts or parts[0] != ".claude":
+        return None
+    kind = execution_file_kind(rel)
+    if kind is not None:
+        return kind
+    path = "/".join(parts)
+    for tree, tree_kind in USER_EXECUTION_TREES:
+        if path == tree or path.startswith(tree + "/"):
+            return tree_kind
+    return None
+
+
+def _relative_to(root: str, target: str):
+    """`target` relative to `root` (both resolved), or None when outside it."""
+    root_cmp, tgt_cmp = os.path.normcase(root), os.path.normcase(target)
     if not tgt_cmp.startswith(root_cmp.rstrip(os.sep) + os.sep):
         return None
-    return execution_file_kind(tgt[len(root):].lstrip("\\/"))
+    return target[len(root):].lstrip("\\/")
+
+
+def execution_target_kind(target: str, repo_root: str = "", home: str = ""):
+    """Execution-file kind a write to absolute `target` would hit, or None.
+
+    Checked in this clone, then under the user-level ~/.claude/ (`home`
+    defaults to the user's home directory). realpath on every side resolves
+    symlinks and Windows short names, so an alias of .claude/ cannot hide
+    the target.
+    """
+    tgt = os.path.realpath(native_path(target))
+    rel = _relative_to(os.path.realpath(_root(repo_root)), tgt)
+    kind = execution_file_kind(rel) if rel is not None else None
+    if kind is None:
+        home_rel = _relative_to(os.path.realpath(home or os.path.expanduser("~")), tgt)
+        kind = user_execution_file_kind(home_rel) if home_rel is not None else None
+    return kind
 
 
 def execution_markers(text: str, kind: str) -> list:

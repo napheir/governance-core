@@ -4,7 +4,7 @@
 **Status**: active
 **Owner**: core
 **Consumers**:
-- `hooks/_guard_common.py` (`execution_file_kind`, `execution_markers`);
+- `hooks/_guard_common.py` (`execution_file_kind`, `user_execution_file_kind`, `execution_target_kind`, `execution_markers`);
 - `hooks/edit-write-guard.py`, `hooks/scope-guard.py` (prevention);
 - `tools/check_scope.py` (pre-commit gate and branch audit);
 - `tools/sync_infra.py` (detection, run by core);
@@ -43,13 +43,24 @@ Not execution files:
 
 Claude Code discovers skills only as `.claude/skills/<name>/SKILL.md`, so flat files are not loaded as skills.
 
+### 1.1 User level
+
+The user-level `~/.claude/` reaches every project on the machine, and Claude Code runs a user-level agent's hooks without the folder-trust prompt. `user_execution_file_kind(rel)` takes a path relative to the user's home. Only paths under `.claude/` count. Every kind in the table above applies there too, plus:
+
+| kind | paths |
+|------|-------|
+| `plugin` | `.claude/plugins` and everything under it (plugin hooks, MCP servers, agents, commands, skills) |
+| `harness` | `.claude/shell-snapshots`, `.claude/session-env` and `.claude/daemon`, and everything under them. These hold Claude Code's own shell and session state: the shell snapshot is sourced before each Bash command. |
+
+The rest of `~/.claude/` is not an execution file: project memory and transcripts under `.claude/projects/`, plans, logs, caches, file history. `execution_target_kind(target, repo_root, home)` checks an absolute target in the clone first, then under `home` (default: the user's home).
+
 ## 2. Prevention
 
 For a non-core role:
-- **edit-write-guard** (Edit, Write, MultiEdit, NotebookEdit) blocks a target whose kind is not None.
-- **scope-guard** (Bash) blocks every parsed write target (`_guard_common.shell_write_targets`) inside the clone whose kind is not None.
+- **edit-write-guard** (Edit, Write, MultiEdit, NotebookEdit) blocks a target whose kind is not None, in the clone or at user level (§1.1).
+- **scope-guard** (Bash) blocks every parsed write target (`_guard_common.shell_write_targets`) whose kind is not None, in the clone or at user level. `~` in a target is expanded.
 
-Both run before the allow rules, so an allow rule never grants an execution file. Core is unrestricted. An unresolved identity is already blocked (P-0129).
+Both run before the allow rules and before edit-write-guard's exemption for the rest of `~/.claude/`, so neither ever grants an execution file. Core is unrestricted. An unresolved identity is already blocked (P-0129).
 
 **Pre-commit gate** (`check_scope.py --staged-only`): a staged execution file is a violation (`EXECUTION_FILE(<kind>)`) unless it is identical to the core ref. In a merge, it also passes when it is staged as the merged-in commit has it and no commit outside core history touched it.
 
@@ -88,6 +99,9 @@ These checks are per business clone, read-only, and run in core's `/wrap-up` Ste
 - **Writes that bypass the guards.** The guards do not see writes made by interpreters (a script, `node -e`, PowerShell cmdlets), by MCP tools or by hook processes. §4 detects the effect at core's next wrap-up. Until then, a broken guard stays broken.
 - **MCP tool calls** are not guarded (P-0140 OQ3, deferred). Which tools an agent has is set in files that are core-only under §1.
 - **Nested skill directories under `learned/`.** A business agent can write `learned/<d>/<file>` unless the file is named `SKILL.md`. §4 still reports any `SKILL.md`.
+- **User level, outside a business role.** §1.1 binds only business agents in multi-agent projects. Core sessions, and every session of a single-agent project, can still write user-level execution files. So can any session whose writes the guards do not parse. Closing this for every session is a user-global guard change (P-0141).
+- **User level is a listed set.** §1.1 lists the locations known on 2026-11-20. Other Claude Code state under `~/.claude/` stays writable by a business agent until it is listed here (or until P-0141).
+- **No detection at user level.** §4 reads only clones; nothing re-checks `~/.claude/` after the fact.
 
 ## 8. Versioning
 

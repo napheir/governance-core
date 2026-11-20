@@ -98,9 +98,52 @@ def test_target_outside_clone_is_none(tmp_path: Path) -> None:
     clone = tmp_path / "agent-platform"
     (clone / ".claude").mkdir(parents=True)
     other = tmp_path / "agent-core" / ".claude" / "agents" / "x.md"
-    assert gc.execution_target_kind(str(other), str(clone)) is None
+    home = tmp_path / "home"
+    assert gc.execution_target_kind(str(other), str(clone), str(home)) is None
     inside = clone / ".claude" / "agents" / "x.md"
-    assert gc.execution_target_kind(str(inside), str(clone)) == "agent"
+    assert gc.execution_target_kind(str(inside), str(clone), str(home)) == "agent"
+
+
+@pytest.mark.parametrize("rel,kind", [
+    (".claude/agents/x.md", "agent"),
+    (".claude/commands/x.md", "command"),
+    (".claude/workflows/x.js", "workflow"),
+    (".claude/hooks/session-boundary-guard.py", "guard"),
+    (".claude/settings.json", "guard"),
+    (".claude/skills/logo/SKILL.md", "skill"),
+    (".claude/skills/synced/x/scripts/run.sh", "skill"),
+    (".claude/plugins/cache/m/p/hooks/hooks.json", "plugin"),
+    (".claude/plugins", "plugin"),
+    (".claude/shell-snapshots/snapshot-bash-1.sh", "harness"),
+    (".claude/session-env/abc/hook-0.sh", "harness"),
+    (".claude/daemon/roster.json", "harness"),
+    (".Claude/Shell-Snapshots/x.sh", "harness"),
+])
+def test_user_level_kind(rel: str, kind: str) -> None:
+    assert gc.user_execution_file_kind(rel) == kind
+
+
+@pytest.mark.parametrize("rel", [
+    ".claude/projects/C--x/memory/note.md",
+    ".claude/plans/plan.md",
+    ".claude/hook-payload-debug.log",
+    ".claude/skills/notes.md",
+    ".claude/file-history/abc/x@v1",
+    "workshop/other/.claude/agents/x.md",   # another project: boundary-guard's
+    ".mcp.json",
+])
+def test_user_level_not_execution_file(rel: str) -> None:
+    assert gc.user_execution_file_kind(rel) is None
+
+
+def test_user_level_target(tmp_path: Path) -> None:
+    clone, home = tmp_path / "proj" / "agent-platform", tmp_path / "home"
+    (clone / ".claude").mkdir(parents=True)
+    (home / ".claude").mkdir(parents=True)
+    hit = home / ".claude" / "agents" / "x.md"
+    assert gc.execution_target_kind(str(hit), str(clone), str(home)) == "agent"
+    memory = home / ".claude" / "projects" / "p" / "memory" / "n.md"
+    assert gc.execution_target_kind(str(memory), str(clone), str(home)) is None
 
 
 # --- execution_markers ------------------------------------------------------
@@ -188,18 +231,29 @@ def project(tmp_path: Path) -> dict:
             ".claude/skills/learned/**\n", encoding="utf-8")
         clones[name] = clone
     (proj / "shared_state").mkdir()
+    (tmp_path / "home" / ".claude").mkdir(parents=True)
     return clones
 
 
+def _home(clone: Path) -> Path:
+    """The fake user home the guards see (tmp_path/home)."""
+    return clone.parent.parent / "home"
+
+
 def _hook(clone: Path, name: str, payload: dict) -> subprocess.CompletedProcess:
-    env = dict(os.environ, PYTHONIOENCODING="utf-8")
+    home = str(_home(clone))
+    env = dict(os.environ, PYTHONIOENCODING="utf-8", HOME=home, USERPROFILE=home)
     return subprocess.run([sys.executable, str(clone / ".claude" / "hooks" / f"{name}.py")],
                           input=json.dumps(payload), capture_output=True,
                           encoding="utf-8", errors="replace", env=env, timeout=60)
 
 
 def _write(clone: Path, rel: str, tool: str = "Write") -> subprocess.CompletedProcess:
-    tool_input = {"file_path": str(clone / rel)}
+    return _write_path(clone, clone / rel, tool)
+
+
+def _write_path(clone: Path, path: Path, tool: str = "Write") -> subprocess.CompletedProcess:
+    tool_input = {"file_path": str(path)}
     if tool == "Write":
         tool_input["content"] = "x\n"
     else:
@@ -286,4 +340,69 @@ def test_business_shell_reads_and_ordinary_writes_allowed(project: dict, command
 
 def test_core_shell_write_allowed(project: dict) -> None:
     res = _bash(project["core"], "cp /tmp/x .claude/agents/core-specialist.md")
+    assert res.returncode == 0, res.stderr
+
+
+# --- user level (~/.claude/) ------------------------------------------------
+
+_USER_BLOCKED = [
+    ".claude/agents/x.md",
+    ".claude/commands/x.md",
+    ".claude/hooks/session-boundary-guard.py",
+    ".claude/skills/logo/SKILL.md",
+    ".claude/plugins/cache/m/p/hooks/hooks.json",
+    ".claude/shell-snapshots/snapshot-bash-1.sh",
+    ".claude/session-env/abc/hook-0.sh",
+]
+
+
+@pytest.mark.parametrize("rel", _USER_BLOCKED)
+@pytest.mark.parametrize("tool", ["Write", "Edit"])
+def test_business_user_level_write_blocked(project: dict, rel: str, tool: str) -> None:
+    clone = project["platform"]
+    res = _write_path(clone, _home(clone) / rel, tool)
+    assert res.returncode == 2, res.stderr
+    assert "execution file" in res.stderr
+
+
+@pytest.mark.parametrize("rel", [
+    ".claude/projects/C--proj/memory/note.md",
+    ".claude/plans/plan.md",
+    ".claude/hook-payload-debug.log",
+])
+def test_business_user_level_working_files_allowed(project: dict, rel: str) -> None:
+    clone = project["platform"]
+    res = _write_path(clone, _home(clone) / rel)
+    assert res.returncode == 0, res.stderr
+
+
+def test_core_may_write_user_level(project: dict) -> None:
+    clone = project["core"]
+    res = _write_path(clone, _home(clone) / ".claude" / "agents" / "x.md")
+    assert res.returncode == 0, res.stderr
+
+
+@pytest.mark.parametrize("command", [
+    "cp /tmp/x ~/.claude/agents/x.md",
+    "echo x >> ~/.claude/shell-snapshots/snapshot-bash-1.sh",
+    "sed -i 's/a/b/' ~/.claude/hooks/session-boundary-guard.py",
+    "cp -r /tmp/p ~/.claude/plugins/cache/p",
+    "cd ~/.claude/skills/logo && cp /tmp/x SKILL.md",
+    "cp /tmp/x $HOME/.claude/agents/x.md",
+])
+def test_business_user_level_shell_write_blocked(project: dict, command: str) -> None:
+    res = _bash(project["platform"], command)
+    assert res.returncode == 2, res.stderr
+    assert "execution file" in res.stderr
+
+
+def test_business_user_level_shell_write_by_absolute_path_blocked(project: dict) -> None:
+    clone = project["platform"]
+    target = (_home(clone) / ".claude" / "commands" / "x.md").as_posix()
+    res = _bash(clone, f"cp /tmp/x {target}")
+    assert res.returncode == 2, res.stderr
+
+
+def test_business_user_level_shell_memory_write_allowed(project: dict) -> None:
+    res = _bash(project["platform"], "echo x > ~/.claude/projects/p/memory/n.md")
     assert res.returncode == 0, res.stderr

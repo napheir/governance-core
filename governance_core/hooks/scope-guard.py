@@ -14,7 +14,8 @@ Enforcement layers (for non-core agents):
   4. shared_state partitions (P-0135)
   5. Execution files (P-0140, contracts/execution_files.md): a parsed write
      target that is one of the clone's guards, its hook wiring, or a
-     definition Claude Code loads and may execute
+     definition Claude Code loads and may execute -- in the clone or under
+     the user-level ~/.claude/
 
 Config-derived role detection (P-0129, via _guard_common): the clone this
 hook is installed in is matched against .governance/config.json
@@ -178,9 +179,11 @@ def _check_shared_state_writes(command, role, cwd):
 
 
 def _check_execution_writes(command, role, cwd):
-    """Block shell writes to this clone's execution files (P-0140,
-    contracts/execution_files.md §2): its guards and hook wiring, and the
-    agent / command / skill / workflow / MCP definitions Claude Code loads."""
+    """Block shell writes to execution files (P-0140,
+    contracts/execution_files.md §2): the clone's guards and hook wiring, the
+    agent / command / skill / workflow / MCP definitions Claude Code loads,
+    and the same under the user-level ~/.claude/ plus its plugins and shell
+    and session state."""
     for target in _write_targets(command, cwd):
         kind = _execution_target_kind(target, _REPO_ROOT)
         if kind is None:

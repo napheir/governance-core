@@ -29,7 +29,9 @@ _guard_common): the clone this hook is installed in is matched against
 Non-core agents may write their own .claude/ working files but never an
 execution file -- their guards and hook wiring, or a definition Claude Code
 loads and may execute (agents, commands, workflows, SKILL.md, .mcp.json,
-nested .claude/; P-0129 F8, P-0140, contracts/execution_files.md).
+nested .claude/; P-0129 F8, P-0140, contracts/execution_files.md). The same
+holds under the user-level ~/.claude/, plus plugins and Claude Code's shell
+and session state there; the rest of ~/.claude/ (memory, plans) stays open.
 
 Exit codes:
   0 = allow
@@ -739,7 +741,23 @@ def main() -> None:
     target = os.path.normpath(os.path.abspath(file_path))
     repo = os.path.normpath(_REPO_ROOT)
 
-    # Allow Claude Code internal working files (~/.claude/)
+    # P-0129 F8 / P-0140: execution files (contracts/execution_files.md), in
+    # this clone and under the user-level ~/.claude/, are core's whatever the
+    # allow rules say -- checked first, so no later layer can let one through.
+    kind = _execution_target_kind(target, repo)
+    if kind is not None:
+        _block(
+            f"Edit/Write BLOCKED (execution file: {kind}, role={role})",
+            f"Target: {file_path}\n"
+            f"Role:   {role}\n\n"
+            "This file decides what Claude Code runs for an agent (its guards\n"
+            "and hook wiring, an agent / command / skill / workflow / MCP /\n"
+            "plugin definition, or Claude Code's own shell and session state).\n"
+            "Only core changes it (contracts/execution_files.md). Ask core for\n"
+            "the change, or file a proposal with handoff_to: core."
+        )
+
+    # Allow the rest of Claude Code's internal working files (~/.claude/)
     _user_claude_dir = os.path.normpath(
         os.path.join(os.path.expanduser("~"), ".claude")
     )
@@ -757,21 +775,6 @@ def main() -> None:
             "Identity comes from .governance/config.json: this clone's\n"
             "directory name must equal one agents[].clone_dir.\n"
             "Diagnose: governance-core doctor --project-root <this clone>"
-        )
-
-    # P-0129 F8 / P-0140: execution files (contracts/execution_files.md) are
-    # core's, whatever the allow rules say -- checked first, so no later layer
-    # can let one through.
-    kind = _execution_target_kind(target, repo)
-    if kind is not None:
-        _block(
-            f"Edit/Write BLOCKED (execution file: {kind}, role={role})",
-            f"Target: {file_path}\n"
-            f"Role:   {role}\n\n"
-            "This file decides what Claude Code runs for an agent (its guards\n"
-            "and hook wiring, or an agent / command / skill / workflow / MCP\n"
-            "definition). Only core changes it (contracts/execution_files.md).\n"
-            "Ask core for the change, or file a proposal with handoff_to: core."
         )
 
     # shared_state (config shared_state_root): only the agent's own partitions
