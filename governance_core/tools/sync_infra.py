@@ -24,6 +24,19 @@ Checks per business clone:
   WARN copy-drift          a file in always_copy_files differs from core's
                            (line endings ignored)
 
+Execution files (P-0140, contracts/execution_files.md §4):
+  FAIL hook-integrity      a file in the clone's .claude/hooks/ differs from
+                           core's copy (line endings ignored), or one of
+                           core's is missing
+  FAIL hook-extra          a .py file in the clone's .claude/hooks/ that core
+                           does not have (a guard could import it); WARN for
+                           any other extra file
+  FAIL exec-content        execution content the owner has not approved in
+                           config execution_file_allow: a definition with an
+                           execution marker, a SKILL.md, a workflow, .mcp.json,
+                           a nested .claude/, or a hook entry in a settings
+                           file other than gc's own
+
 Usage:
     python tools/sync_infra.py [--project-root <core clone>] [--agent X] [--json]
 
@@ -33,12 +46,16 @@ Exit codes: 0 = no FAIL, 1 = at least one FAIL, 2 = the check could not run.
 from __future__ import annotations
 
 import argparse
+import fnmatch
+import importlib.util
 import json
+import os
 import re
 import sys
 from pathlib import Path
 
 CORE_ROOT = Path(__file__).resolve().parent.parent
+_HERE = Path(__file__).resolve().parent
 
 # Wide allow entries narrowed by the destructive-command hardening
 # (harden_destructive_command_guard §2.5): wide entry -> suggested narrow ones.
@@ -75,6 +92,12 @@ RETIRED_EXECUTE = ("[FAIL] sync_infra no longer copies or rewires (P-0137). "
 
 _PY_PATH = re.compile(r'"([^"]+\.py)"|(\S+\.py)')
 _LOCAL_PREFIX = "${CLAUDE_PROJECT_DIR}"
+# The one hook command form the installer writes (installer._build_hooks_block).
+_GC_HOOK = re.compile(r'^python "\$\{CLAUDE_PROJECT_DIR\}/\.claude/hooks/([^"/\\]+)"$')
+HOOKS_REL = Path(".claude") / "hooks"
+SETTINGS_FILES = (".claude/settings.json", ".claude/settings.local.json")
+MARKER_KINDS = ("agent", "command", "skill")
+ALWAYS_REPORTED_KINDS = ("workflow", "mcp")
 
 
 class CheckError(Exception):
@@ -102,6 +125,30 @@ def load_config(core_root: Path) -> dict:
         if not isinstance(cfg, dict) or key not in cfg:
             raise CheckError(f"config {path} lacks `{key}`")
     return cfg
+
+
+def execution_file_allow(cfg: dict) -> list:
+    """Config `execution_file_allow` (optional; contracts/execution_files.md §6)."""
+    if "execution_file_allow" not in cfg:
+        return []
+    allow = cfg["execution_file_allow"]
+    if not isinstance(allow, list) or not all(isinstance(p, str) for p in allow):
+        raise CheckError("config execution_file_allow must be a list of path globs")
+    return allow
+
+
+def load_guard_common():
+    """The hooks' _guard_common module, loaded by path (one predicate for the
+    guards, check_scope and this check). Installed layout: .claude/hooks/
+    beside tools/; package-source layout: governance_core/hooks/."""
+    for candidate in (_HERE.parent / HOOKS_REL / "_guard_common.py",
+                      _HERE.parent / "hooks" / "_guard_common.py"):
+        if candidate.is_file():
+            spec = importlib.util.spec_from_file_location("_gc_guard_common_infra", candidate)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            return module
+    raise CheckError("cannot locate _guard_common.py; run governance-core upgrade")
 
 
 def business_clones(core_root: Path, cfg: dict) -> dict:
@@ -141,17 +188,125 @@ def _is_local(script: str, clone: Path) -> bool:
         return False
 
 
-def _commands(settings: dict) -> list:
-    """[(event, command)] for every hook in settings.local.json."""
+def _hook_entries(settings: dict) -> list:
+    """[(event, entry)] for every hook entry in a settings object."""
     hooks = settings["hooks"] if "hooks" in settings else {}
     out = []
+    if not isinstance(hooks, dict):
+        return [("hooks", hooks)]
     for event, groups in hooks.items():
-        for group in groups:
-            entries = group["hooks"] if isinstance(group, dict) and "hooks" in group else []
-            for h in entries:
-                if isinstance(h, dict) and "command" in h:
-                    out.append((event, h["command"]))
+        for group in groups if isinstance(groups, list) else [groups]:
+            entries = group["hooks"] if isinstance(group, dict) and "hooks" in group else [group]
+            out.extend((event, h) for h in entries)
     return out
+
+
+def _gc_hook_name(entry: object) -> str | None:
+    """The hook file of an entry in exactly gc's installer form, else None."""
+    if not isinstance(entry, dict) or "type" not in entry or entry["type"] != "command":
+        return None
+    command = entry["command"] if "command" in entry else ""
+    m = _GC_HOOK.match(command) if isinstance(command, str) else None
+    return m.group(1) if m else None
+
+
+def _hook_files(hooks_dir: Path) -> dict:
+    """{posix path below hooks_dir: file} for the files a guard may load.
+
+    __pycache__ is skipped (compiled per clone; prevention blocks writes
+    there), and so are dotfiles other than .py (hook runtime state such as
+    .direction_check_ts).
+    """
+    out = {}
+    if not hooks_dir.is_dir():
+        return out
+    for root, dirs, files in os.walk(hooks_dir):
+        dirs[:] = sorted(d for d in dirs if d != "__pycache__")
+        for name in sorted(files):
+            if name.startswith(".") and not name.lower().endswith(".py"):
+                continue
+            path = Path(root) / name
+            out[path.relative_to(hooks_dir).as_posix()] = path
+    return out
+
+
+def check_hooks(core_root: Path, clone: Path) -> list:
+    """hook-integrity / hook-extra: the clone's guards against core's copies."""
+    upgrade = f"governance-core upgrade --project-root {clone}"
+    core_files = _hook_files(core_root / HOOKS_REL)
+    clone_files = _hook_files(clone / HOOKS_REL)
+    findings = []
+    for rel, path in sorted(core_files.items()):
+        if rel not in clone_files:
+            findings.append(_finding("hook-integrity", "FAIL",
+                                     f".claude/hooks/{rel} is missing", upgrade))
+        elif not _same_text(path, clone_files[rel]):
+            findings.append(_finding(
+                "hook-integrity", "FAIL", f".claude/hooks/{rel} differs from core's copy",
+                f"{upgrade}; make intended changes in gc's package source"))
+    for rel in sorted(set(clone_files) - set(core_files)):
+        level = "FAIL" if rel.lower().endswith(".py") else "WARN"
+        findings.append(_finding("hook-extra", level,
+                                 f".claude/hooks/{rel} is not in core's .claude/hooks/",
+                                 "remove it; a project hook is added through core"))
+    return findings
+
+
+def _allowed(rel: str, allow: list) -> bool:
+    """True when config execution_file_allow approves clone-relative `rel`."""
+    return any(fnmatch.fnmatchcase(rel.lower(), pat.lower()) for pat in allow)
+
+
+def _exec_finding(rel: str, what: str) -> dict:
+    return _finding("exec-content", "FAIL", f"{rel}: {what}",
+                    "remove it, or core adds the path to config "
+                    "execution_file_allow on the owner's word")
+
+
+def check_exec_content(clone: Path, guard_common, allow: list, gc_hooks: set) -> list:
+    """exec-content: execution content in the clone the owner has not approved."""
+    findings = []
+    for root, dirs, files in os.walk(clone):
+        here = Path(root).relative_to(clone).as_posix()
+        prefix = "" if here == "." else here + "/"
+        for d in sorted(dirs):
+            if d.lower() == ".claude" and prefix:
+                if not _allowed(prefix + d, allow):
+                    findings.append(_exec_finding(prefix + d, "a nested .claude/ directory"))
+        dirs[:] = sorted(d for d in dirs if d != ".git" and not (prefix and d.lower() == ".claude"))
+        for name in sorted(files):
+            rel = prefix + name
+            kind = guard_common.execution_file_kind(rel)
+            if kind is None or _allowed(rel, allow):
+                continue
+            if kind in ALWAYS_REPORTED_KINDS or name.lower() == "skill.md":
+                findings.append(_exec_finding(rel, f"a {kind} file"))
+            elif kind in MARKER_KINDS and name.lower().endswith(".md"):
+                text = (Path(root) / name).read_text(encoding="utf-8", errors="replace")
+                markers = guard_common.execution_markers(text, kind)
+                if markers:
+                    findings.append(_exec_finding(rel, f"{kind} with " + ", ".join(markers)))
+    for rel in SETTINGS_FILES:
+        path = clone / rel
+        if not path.is_file() or _allowed(rel, allow):
+            continue
+        try:
+            settings = _read_json(path)
+        except ValueError as exc:
+            findings.append(_exec_finding(rel, f"unreadable ({exc})"))
+            continue
+        for event, entry in _hook_entries(settings if isinstance(settings, dict) else {}):
+            name = _gc_hook_name(entry)
+            if name is not None and name in gc_hooks:
+                continue
+            script = hook_script(entry["command"]) if isinstance(entry, dict) \
+                and "command" in entry and isinstance(entry["command"], str) else None
+            if rel == SETTINGS_FILES[1] and script is not None \
+                    and not _is_local(script, clone):
+                continue  # reported as foreign-hook-ref
+            findings.append(_exec_finding(rel, f"{event} hook entry other than gc's own: "
+                                               f"{json.dumps(entry, ensure_ascii=True)[:120]}"))
+    return findings
 
 
 def _same_text(a: Path, b: Path) -> bool:
@@ -162,8 +317,15 @@ def _finding(check: str, level: str, detail: str, fix: str) -> dict:
     return {"check": check, "level": level, "detail": detail, "fix": fix}
 
 
-def check_clone(core_root: Path, clone: Path, copy_files: list) -> list:
-    """Findings for one business clone (read-only)."""
+def check_clone(core_root: Path, clone: Path, copy_files: list,
+                guard_common=None, exec_allow: list | None = None,
+                gc_hooks: set | None = None) -> list:
+    """Findings for one business clone (read-only).
+
+    With `guard_common` given, also the execution-file checks (P-0140):
+    `exec_allow` is config execution_file_allow, `gc_hooks` the hook files
+    in core's hooks manifest.
+    """
     if not clone.is_dir():
         return [_finding("clone-missing", "FAIL", f"expected clone at {clone}",
                          "fix config agents[].clone_dir, or clone the branch there")]
@@ -177,7 +339,11 @@ def check_clone(core_root: Path, clone: Path, copy_files: list) -> list:
         return [_finding("settings-missing", "FAIL", f"{settings_path}: {exc}", upgrade)]
     findings = []
     local = set()
-    for event, command in _commands(settings):
+    for event, entry in _hook_entries(settings):
+        if not isinstance(entry, dict) or "command" not in entry \
+                or not isinstance(entry["command"], str):
+            continue
+        command = entry["command"]
         script = hook_script(command)
         if script is None:
             continue
@@ -206,7 +372,22 @@ def check_clone(core_root: Path, clone: Path, copy_files: list) -> list:
             findings.append(_finding("copy-drift", "WARN",
                                      f"{rel} {'is missing' if not dst.is_file() else 'differs from core'}",
                                      f"/sync-repos (merge), then {upgrade}"))
+    if guard_common is not None:
+        findings += check_hooks(core_root, clone)
+        findings += check_exec_content(clone, guard_common, exec_allow or [],
+                                       gc_hooks or set())
     return findings
+
+
+def core_gc_hooks(core_root: Path) -> set:
+    """Hook files in core's hooks manifest (empty when core has none)."""
+    path = core_root / HOOKS_REL / "hooks_manifest.json"
+    if not path.is_file():
+        return set()
+    data = _read_json(path)
+    if not isinstance(data, dict) or "hooks" not in data or not isinstance(data["hooks"], dict):
+        raise CheckError(f"unreadable hooks manifest {path}")
+    return set(data["hooks"])
 
 
 def run(core_root: Path, agent: str | None = None) -> dict:
@@ -220,9 +401,13 @@ def run(core_root: Path, agent: str | None = None) -> dict:
             raise CheckError(f"no business agent {agent!r} in config")
         clones = {agent: clones[agent]}
     copy_files = always_copy_files(core_root)
+    allow = execution_file_allow(cfg)
+    guard_common = load_guard_common()
+    gc_hooks = core_gc_hooks(core_root)
     return {"topology": "multi",
             "clones": {name: {"path": str(path),
-                              "findings": check_clone(core_root, path, copy_files)}
+                              "findings": check_clone(core_root, path, copy_files,
+                                                      guard_common, allow, gc_hooks)}
                        for name, path in clones.items()}}
 
 

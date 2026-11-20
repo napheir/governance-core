@@ -40,6 +40,7 @@ Exit codes: 0 ok, 1 blocked / failed, 2 usage error.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import shutil
 import subprocess
@@ -47,6 +48,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import governance_core
 from governance_core.auth import store as _auth_store
 from governance_core.candidates import collect as _collect
 from governance_core.candidates import envelope as _envelope
@@ -470,6 +472,25 @@ def cmd_review(args: argparse.Namespace) -> int:
     return 0
 
 
+def _execution_markers_of(env_dir: Path, source_paths: list) -> list:
+    """["<payload>: <markers>"] for every .md payload carrying execution
+    content (contracts/execution_files.md §5). Every marker kind counts,
+    frontmatter and shell injection alike, whatever the candidate kind."""
+    path = Path(governance_core.__file__).resolve().parent / "hooks" / "_guard_common.py"
+    spec = importlib.util.spec_from_file_location("_gc_guard_common_candidate", path)
+    guard_common = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(guard_common)
+    hits = []
+    for rel in source_paths:
+        if not rel.lower().endswith(".md"):
+            continue
+        text = (env_dir / rel).read_text(encoding="utf-8", errors="replace")
+        markers = guard_common.execution_markers(text, "command")
+        if markers:
+            hits.append(f"{rel}: {', '.join(markers)}")
+    return hits
+
+
 def cmd_promote(args: argparse.Namespace) -> int:
     """Curate one candidate: promote into the package source, or reject."""
     root = Path(args.project_root).resolve()
@@ -495,6 +516,17 @@ def cmd_promote(args: argparse.Namespace) -> int:
         return 1
 
     if args.decision == "promoted":
+        # P-0140: a payload that would execute on load (frontmatter hooks /
+        # mcpServers / permissionMode / allowed-tools, or shell injection)
+        # never ships to consumers. Nothing is copied or recorded.
+        hits = _execution_markers_of(env_dir, meta["source_paths"])
+        if hits:
+            sys.stderr.write("[candidate] promotion refused: payload carries "
+                             "execution content (contracts/execution_files.md "
+                             "section 5):\n" + "".join(f"  {h}\n" for h in hits)
+                             + "Remove it from the payload, or record "
+                             "--decision rejected.\n")
+            return 1
         pkg = root / "governance_core"
         dest_of = {"skill": pkg / "skills", "hook": pkg / "hooks"}
         if meta["kind"] in dest_of:

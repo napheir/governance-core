@@ -17,6 +17,21 @@ an initial copy; `rotate_state.py` ships in `tools/`).
 - 改动摘要 / 涉及文件 / 关键决策 / 测试结果
 -->
 
+### 2026-11-20 — P-0140 第 2 阶段：检测与候选检查（0.54.0，本地提交，未发布）
+
+- **sync_infra**（core 的 `/wrap-up` 第 5 步运行）新增三项检查：
+  - `hook-integrity`：业务 clone 的 hooks 目录（含 `_gc_auth/`）与 core 的不一致，或缺文件，报 FAIL；
+  - `hook-extra`：多出的 `.py` 报 FAIL，多出的其他文件报 WARN；
+  - `exec-content`：定义文件里带执行内容、或 settings 里有不是 gc 安装器写法的 hook，且 owner 没有在 `execution_file_allow` 里认可时，报 FAIL。
+- **candidate.py promote**：payload 带执行内容的候选拒绝提升。
+- 契约 §4、§7 与实现对齐；core-manual 新增 §18；版本号 0.54.0。
+- **与设计的两处偏差**（已记入 P-0140）：
+  - 多出的 `.py` 报 FAIL 而不是 WARN；
+  - settings 按 gc 的确切写法核对，伪造 `_managed` 标记也能查出。
+- **测试**：新增 27 个。对照 0.53.0 的代码跑，22 个失败（说明测到了新行为）。全套 748 个通过，command-guard 42/42，boundary 57/57，doctor 正常。
+- **只读检查 deva-vani**：只有 1 个 FAIL，就是预期的 `content-inspiration.md`（带 `mcpServers`），要等第 3 阶段把它加进允许清单。
+- **待办**：发布 0.54.0 需要 owner 确认（core-A3），发布时把本地提交一起推送。
+
 ### 2026-11-20 — P-0140 第 1b 阶段：用户级目录（本地提交，未推送）；起草 P-0141
 
 - owner 对决策卡说"按默认"，按两部分执行：

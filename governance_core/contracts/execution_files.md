@@ -79,12 +79,14 @@ Prose such as "a `!` command" is not a marker, because its `!` is preceded by a 
 ## 4. Detection (sync_infra, run by core)
 
 These checks are per business clone, read-only, and run in core's `/wrap-up` Step 5.
-- **`hook-integrity` FAIL.** A file in the clone's `.claude/hooks/` that also exists in core's `.claude/hooks/` differs from core's copy (line endings ignored). The fix is to run `governance-core upgrade --project-root <clone>`. Intended changes are made in gc's package source.
-- **`hook-extra` WARN.** A file in the clone's `.claude/hooks/` does not exist in core's.
+The hooks folder is compared recursively, `_gc_auth/` included. `__pycache__/` is skipped (compiled per clone; §2 blocks writes there), and so are dotfiles other than `.py` (hook runtime state such as `.direction_check_ts`).
+- **`hook-integrity` FAIL.** A file in core's `.claude/hooks/` is missing from the clone's, or differs from core's copy (line endings ignored). The fix is to run `governance-core upgrade --project-root <clone>`. Intended changes are made in gc's package source.
+- **`hook-extra`.** A file in the clone's `.claude/hooks/` does not exist in core's. A `.py` file is FAIL, because a guard that puts its folder on `sys.path` could import it in place of a stdlib module. Any other file is WARN.
 - **`exec-content` FAIL**, for a path not matched by config `execution_file_allow`:
-  - an `agent`, `command` or `skill` file with a marker (§3);
-  - any `SKILL.md`, any `workflow` file, `.mcp.json`, or any nested `.claude/` directory in the clone;
-  - an unmanaged hook group (one without `"_managed": "governance-core"`) in the clone's `.claude/settings.local.json`. The path checked against the allow list is `.claude/settings.local.json`.
+  - an `agent`, `command` or `skill` `.md` file with a marker (§3);
+  - any `SKILL.md`, any `workflow` file, `.mcp.json`, or any nested `.claude/` directory in the clone (the directory path is reported and checked against the allow list);
+  - a hook entry in the clone's `.claude/settings.json` or `.claude/settings.local.json` that is not gc's installer form (`type: command`, command `python "${CLAUDE_PROJECT_DIR}/.claude/hooks/<file>"`, `<file>` in core's hooks manifest). A `"_managed"` tag does not make an entry gc's own. The path checked against the allow list is the settings file. An entry pointing outside the clone is already the `foreign-hook-ref` FAIL.
+- The walk covers the whole clone except `.git/`.
 
 ## 5. Supply chain (hub)
 
@@ -102,6 +104,8 @@ These checks are per business clone, read-only, and run in core's `/wrap-up` Ste
 - **User level, outside a business role.** §1.1 binds only business agents in multi-agent projects. Core sessions, and every session of a single-agent project, can still write user-level execution files. So can any session whose writes the guards do not parse. Closing this for every session is a user-global guard change (P-0141).
 - **User level is a listed set.** §1.1 lists the locations known on 2026-11-20. Other Claude Code state under `~/.claude/` stays writable by a business agent until it is listed here (or until P-0141).
 - **No detection at user level.** §4 reads only clones; nothing re-checks `~/.claude/` after the fact.
+- **Settings keys other than `hooks`.** Command-bearing settings such as a status line are covered by §2 only; §4 checks hook entries. An allow-listed settings file is not checked at all.
+- **Bytecode.** §4 does not compare `__pycache__/`; a planted `.pyc` is stopped by §2 only.
 
 ## 8. Versioning
 

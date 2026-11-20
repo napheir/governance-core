@@ -1109,6 +1109,7 @@ Files reach each clone in exactly two ways, and nothing else writes into another
 - **How it finds clones.** It looks for them next to the core clone (the core clone's parent directory plus each `clone_dir`), so it works in both flat and nested project layouts.
 - **FAIL** when a clone is missing, its settings are unreadable, a hook points outside the clone (e.g. at core's `.claude/hooks/`), or a manifest hook is not registered clone-locally.
 - **WARN** for a wide allow entry, or a file in `sync_files.json` that differs from core's.
+- Since 0.54.0 it also checks execution files: `hook-integrity`, `hook-extra` and `exec-content` (§18).
 
 ```bash
 python tools/sync_infra.py                    # all business clones; exit 0/1/2
@@ -1133,3 +1134,34 @@ Every gc project ships the habit of asking its owner to decide with a short card
   - `--allow-no-card` silences the WARN. Contract: `proposal_gate_schema.md` 1.2.0.
 - **Elsewhere.** `/upgrade` step 4 and release confirmations (§6) use the card.
 - No config key: it is always on.
+
+## 18. Execution files (P-0140, v0.54.0)
+
+Multi-agent projects only. Contract: `contracts/execution_files.md`. An execution file decides what Claude Code runs for an agent:
+- its guards and their wiring: `.claude/hooks/**` and the settings files;
+- the definitions Claude Code loads and may execute: agents, commands, workflows, any `SKILL.md`, `.mcp.json`, nested `.claude/`;
+- the same under the user-level `~/.claude/`, plus plugins and Claude Code's shell and session state there (`shell-snapshots/`, `session-env/`, `daemon/`).
+
+**Prevention (non-core agents).**
+- edit-write-guard and scope-guard block every write to an execution file, through Edit/Write or a parsed shell write. The allow rules cannot grant one, so a role file is changed by core.
+- The rest of `.claude/` stays writable, including flat learned skills under `.claude/skills/learned/` and `.usage.json`. So does the rest of `~/.claude/` (project memory, plans).
+- `check_scope.py --staged-only` refuses a staged execution file (`EXECUTION_FILE(<kind>)`) unless it equals the core ref. The branch audit never passes one by the allow rules.
+
+**Detection (core, `/wrap-up` Step 5, `tools/sync_infra.py`).**
+- `hook-integrity` FAIL: a file in a clone's `.claude/hooks/` (`_gc_auth/` included) differs from core's copy, or is missing. Line endings, `__pycache__` and dotfile runtime state such as `.direction_check_ts` are ignored. Fix: `governance-core upgrade --project-root <clone>`.
+- `hook-extra`: a file in the clone's hooks folder that core does not have. A `.py` is FAIL, because a guard could import it in place of a stdlib module; anything else is WARN.
+- `exec-content` FAIL, unless the path matches config `execution_file_allow`:
+  - an agent, command or skill `.md` whose frontmatter sets `hooks`, `mcpServers`, `permissionMode` or `allowed-tools`;
+  - a command or skill body that runs shell (``!`cmd` `` or a ```` ```! ```` block);
+  - any `SKILL.md`, workflow, `.mcp.json` or nested `.claude/`;
+  - a hook entry in `.claude/settings.json` or `.claude/settings.local.json` other than gc's own installer form. A `"_managed"` tag does not count.
+
+```json
+"execution_file_allow": [".claude/agents/browser-researcher.md"]
+```
+
+`execution_file_allow` lives in the core clone's `.governance/config.json`. It holds clone-relative paths or fnmatch globs, compared case-insensitively. Core adds an entry only on the owner's word. Prevention ignores it.
+
+**Supply chain (hub).** `candidate.py promote --decision promoted` refuses an envelope whose `.md` payload carries any marker, whatever its kind; nothing is copied or recorded. `--decision rejected` still records. A package test asserts that no shipped agent, command or skill carries a marker.
+
+**Limits** (contract §7). Writes the guards do not parse (interpreters, MCP tools, hook processes) are caught only by the next detection run. Core sessions and single-agent projects can still write user-level execution files; P-0141 proposes closing that in the user-global session-boundary-guard.

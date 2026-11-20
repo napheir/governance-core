@@ -19,7 +19,7 @@ When a consumer reports that something runs or writes outside the gc guards: con
 
 ## Workflow
 
-1. Fetch the Claude Code docs for the reported mechanism (sub-agents, hooks, skills) and list EVERY location and field of the same class, including user-level ~/.claude and nested .claude dirs, not just the one reported
+1. Fetch the Claude Code docs for the reported mechanism (sub-agents, hooks, skills) and list EVERY location and field of the same class, including user-level ~/.claude and nested .claude dirs, not just the one reported. Then list the live directories (ls ~/.claude, read-only): the docs miss harness state such as plugins/, shell-snapshots/ (sourced before each Bash command), session-env/ and daemon/
 2. Read the guard code at the point of change (edit-write-guard exemptions, scope-guard layers, boundary-guard critical paths) and note what each covers for Edit/Write versus shell
 3. Write a probe in artifacts/ that reuses an existing guard test fixture (e.g. tools/test_shared_state_partitions project/_hook/_bash) and prints ALLOWED or BLOCKED for each Write and shell form as a business role
 4. Read the consumer's live files read-only (Glob/Grep, never cd) to see whether the gap was used; record a clean baseline
