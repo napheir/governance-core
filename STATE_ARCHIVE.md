@@ -5,6 +5,43 @@
 
 ---
 
+### 2026-11-13 — 发布 v0.52.0（P-0137 + 撤回标题提示）
+
+- **发布**：owner 说"发布"。
+  - 推送 f73ed4f..e84d887。
+  - GitHub Release v0.52.0（Latest），CI run 43353850530 成功。
+  - PyPI 上 0.52.0 有 wheel 和 sdist。
+- **通知 deva-vani**（会话 agent-core-a2）：请他们升级，然后在 core 跑 `python tools/sync_infra.py` 并回报结果，这是 P-0137 的消费者检查。
+  - 发布时只读查看了他们的通知：platform 5 条未确认；experience 1 条未确认、1 条已确认；content 0 条未确认、3 条已确认。
+  - owner 说"没有显示了"。
+- **P-0133**：owner 用的是 WezTerm 里的 Git Bash，`gchub` 别名就在那里。
+  - 这个会话是用普通的 `claude` 恢复的，所以出现了 `[WARN]`。
+  - 下次用 `gchub -c` 或 `gchub --resume` 恢复，确认不再出现 `[WARN]`，然后就可以结案。
+- **仍在进行**：
+  - P-0136：等现场验证第 1–3 步；
+  - P-0137 Phase 3：等各消费者跑检查；
+  - P-0135：和 P-0136 一起结案。
+
+### 2026-11-13 — 撤回会话标题提示（并入 0.52.0，未发布）
+
+- **现场发现**（deva-vani 升到 0.51.3 后）：
+  - ListAgents 里的会话名变成了 "[ALERT 5] platform" 和 "[ALERT 1] experience"。
+  - 会话标题同时也是会话之间互发消息的地址，所以 platform 原来的名字 agent-platform-f2 不再能收到消息。
+  - alert 数量每变一次，名字就跟着改一次；把 agent 名放在前面也一样会改地址。
+- **撤回内容**：
+  - 删掉 `notice-title.py`、它在 manifest 和 FAIL_OPEN 里的登记、`ownership.title_update` / `alert_title`，以及 `foreign-change-notice` 里设置标题的代码。
+  - 删掉 7 个标题测试，新增 1 个防回归测试：确认没有通知类的 UserPromptSubmit hook，SessionStart 也不设标题。
+  - 契约改为 1.2.1，core-manual §15 同步更新。
+  - 保留 `notice_title.json` 的忽略规则。
+  - upgrade 时会删掉已经装上的 notice-title.py（在 hub 上验证过）。
+- **已通知 deva-vani**：
+  - 发消息前先用 ListAgents 重新查名字；
+  - 已被改掉的标题会一直保留，可以用 /rename 改回来或开新会话；
+  - 在 0.51.3 下确认 alert 会再改一次名字。
+- **教训**：两次想借 Claude Code 自带的渠道逼 owner 注意，都弄坏了 agent 依赖的东西：输入里会夹着同伴消息，标题又是同伴的地址。以后的提示只能放在没有 agent 依赖的地方，候选有可选的状态栏片段或待办台。
+- **测试**：全部 543 个通过，command-guard 42/42，doctor 正常（注册了 23 个 hook）。
+
+
 ### 2026-11-12 — P-0137 Phase 2：文档统一到"只有一种接线方式"（0.52.0，未发布）
 
 - **命令**：

@@ -70,13 +70,13 @@ python tools/sync_infra.py
 
 ## Step 4：drift 零残留校验
 
-每个 clone 运行一次 SessionStart drift 检测，确认无 `[SKILL DRIFT]`：
+每个业务 clone（`.governance/config.json` 中非 core agent 的 `clone_dir`）用它自己的 hook 运行一次
+SessionStart drift 检测，确认无 `[SKILL DRIFT]`：
 
 ```bash
-for clone in agent-rules agent-trade agent-data agent-research; do
+for clone in $(python -c "import json, sys; c = json.load(open('.governance/config.json', encoding='utf-8')); sys.stdout.write(' '.join(a['clone_dir'] for a in c['agents'] if a['name'] != c['core_agent_name']))"); do
   echo "=== $clone ==="
-  cd ../$clone && echo '{}' | python "$CLAUDE_PROJECT_DIR/.claude/hooks/session-context.py" 2>&1 | grep -E "SKILL DRIFT" || echo "(clean)"
-  cd "$CLAUDE_PROJECT_DIR"
+  (cd "../$clone" && echo '{}' | python .claude/hooks/session-context.py 2>&1 | grep -E "SKILL DRIFT") || echo "(clean)"
 done
 ```
 

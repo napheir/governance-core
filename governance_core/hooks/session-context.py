@@ -9,6 +9,7 @@ pending proposals.
 Non-blocking (always exit 0). Output injected into agent context.
 """
 import concurrent.futures
+import hashlib
 import io
 import json
 import os
@@ -199,19 +200,49 @@ _DRIFT_DAYS_THRESHOLD = 3.0
 _DRIFT_CACHE_TTL = 600  # seconds; reuse cache if fresher
 _DRIFT_OVERALL_TIMEOUT = 3.0  # hard cap for parallel git calls
 _DRIFT_PER_CALL_TIMEOUT = 2  # per-subprocess timeout
-_DRIFT_CLONE_NAMES = ("agent-rules", "agent-trade", "agent-data", "agent-research")
 
 
-def _drift_cache_path() -> Path:
-    return Path.home() / ".claude" / "cache" / "drift_check.json"
+def _drift_cache_path(root: str) -> Path:
+    """Per-project drift cache, keyed by the core clone path like repo-health's.
+
+    A single machine-wide file let a core session show another project's
+    cached warning, and a project without clones kept returning it.
+    """
+    key = os.path.normcase(os.path.abspath(root))
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:12]
+    return Path.home() / ".claude" / "cache" / f"drift_check_{digest}.json"
+
+
+def _drift_clone_paths(root: str) -> list:
+    """Return the feature clones to check: every non-core agent's clone.
+
+    Same layout rule as sync_infra and check_agent_roles:
+    <core clone's parent>/<clone_dir> from .governance/config.json. A
+    single-agent config or an unreadable topology yields [] (read-only
+    hook; _detect_role already reports an unresolved topology).
+    """
+    hook_dir = os.path.dirname(os.path.abspath(__file__))
+    if hook_dir not in sys.path:
+        sys.path.insert(0, hook_dir)
+    try:
+        from _guard_common import TopologyError, load_topology
+    except ImportError:
+        return []
+    try:
+        topo = load_topology(root)
+    except TopologyError:
+        return []
+    parent = Path(root).parent
+    return [parent / a["clone_dir"] for a in topo["agents"]
+            if a["name"] != topo["core"]]
 
 
 def _drift_one_clone(clone_root: Path) -> dict:
     """Return drift dict for a single clone (3 git calls max).
 
     Layout:
-      {"name": "agent-rules", "behind": int, "days": float, "branch": str}
-      {"name": "agent-rules", "error": "<msg>"}     -- on any subprocess failure
+      {"name": "<clone_dir>", "behind": int, "days": float, "branch": str}
+      {"name": "<clone_dir>", "error": "<msg>"}     -- on any subprocess failure
     """
     name = clone_root.name
     if not (clone_root / ".git").exists():
@@ -281,43 +312,43 @@ def _format_drift_warning(results: list) -> str:
     return "\n".join(lines)
 
 
-def _check_cross_clone_drift(role: str) -> str:
-    """Cross-clone drift check (core-only, cached, parallel).
+def _check_cross_clone_drift(root: str, is_core: bool) -> str:
+    """Cross-clone drift check (core-only, cached per project, parallel).
 
-    Cost budget: cold ~150ms (4 parallel × 3 git calls × ~50ms each, capped
-    at 3s); warm ~5ms (cache file read). Returns "" silently when no
-    threshold crossed -- session header stays clean.
+    The clones are the config's non-core agents (_drift_clone_paths); a
+    project with none returns "" without reading the cache. Cost budget:
+    cold ~150ms (parallel, 3 git calls per clone, capped at 3s); warm ~5ms
+    (cache file read). Returns "" silently when no threshold crossed --
+    session header stays clean.
 
-    Cache key: {clone -> behind/days/branch}. TTL 600s. On TTL hit OR
-    overall-timeout, return cached output (best-effort).
+    Cache: one file per project (_drift_cache_path), TTL 600s. On TTL hit
+    OR overall-timeout, return cached output (best-effort).
     """
-    if role != "core":
+    if not is_core:
+        return ""
+    clone_paths = [p for p in _drift_clone_paths(root) if p.exists()]
+    if not clone_paths:
         return ""
 
-    cache_file = _drift_cache_path()
+    cache_file = _drift_cache_path(root)
     now = time.time()
     cached_output = ""
-
-    if cache_file.is_file():
-        try:
-            with open(cache_file, encoding="utf-8") as f:
-                cached = json.load(f)
-            if now - cached.get("ts", 0) < _DRIFT_CACHE_TTL:
-                return cached.get("output", "")
-            cached_output = cached.get("output", "")  # fallback if recompute fails
-        except (OSError, json.JSONDecodeError):
-            pass
-
-    # Compute fresh
-    parent = CORE_ROOT.parent  # <install-root>/
-    clone_paths = [parent / name for name in _DRIFT_CLONE_NAMES]
-    clone_paths = [p for p in clone_paths if p.exists()]
-    if not clone_paths:
-        return cached_output
+    try:
+        with open(cache_file, encoding="utf-8") as f:
+            cached = json.load(f)
+    except (OSError, ValueError):
+        cached = None
+    if (isinstance(cached, dict) and "ts" in cached and "output" in cached
+            and isinstance(cached["ts"], (int, float))
+            and isinstance(cached["output"], str)):
+        if now - cached["ts"] < _DRIFT_CACHE_TTL:
+            return cached["output"]
+        cached_output = cached["output"]  # fallback if recompute fails
 
     results = []
     try:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+        with concurrent.futures.ThreadPoolExecutor(
+                max_workers=len(clone_paths)) as ex:
             futures = {ex.submit(_drift_one_clone, p): p for p in clone_paths}
             done, not_done = concurrent.futures.wait(
                 futures, timeout=_DRIFT_OVERALL_TIMEOUT,
@@ -648,7 +679,7 @@ def main():
     open_handoffs = _check_open_handoffs(root, role)  # sender-anchored debt
     git_hygiene = _check_git_hygiene(root)
     skill_drift = _check_skill_drift(root)
-    cross_clone_drift = _check_cross_clone_drift("core" if is_core else role)
+    cross_clone_drift = _check_cross_clone_drift(root, is_core)
 
     output = [f"[Session Context] agent={role}, branch={branch}"]
     if identity_note:

@@ -18,7 +18,7 @@ owner: core
    - 单 agent 项目：`[N/A — single-agent topology — skipped]`。
 
 2. **子宪法审计**: 运行 `python tools/audit_sub_constitutions.py --verbose`
-   - 检查 agent-rules, agent-trade, agent-data, agent-research 的 CLAUDE.md
+   - 检查 `.governance/config.json` 的 `agents` 中每个 clone（按 `clone_dir`）的 CLAUDE.md
    - 检测放宽核心条款的违规行为
    - 报告 HIGH/MEDIUM/LOW 级别违规
 
@@ -51,7 +51,7 @@ owner: core
 ...
 
 === Constitution Audit ===
-[OK/FAIL] agent-rules: N violations
+[OK/FAIL] <clone_dir>: N violations
 ...
 
 === Config Security ===

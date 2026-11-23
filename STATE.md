@@ -17,6 +17,19 @@ an initial copy; `rotate_state.py` ships in `tools/`).
 - 改动摘要 / 涉及文件 / 关键决策 / 测试结果
 -->
 
+### 2026-11-23 — fix：跨 clone drift 提示按 config 找 clone（并入 0.54.0，本地提交）
+
+- deva-vani core 报告：SessionStart 的 `[DRIFT WARN]` 在他们那里从不出现。原因是 `session-context.py` 把 clone 名写死成另一个项目的四个名字。classify：NO_PROPOSAL（一个函数，复现清楚，契约不变）。
+- **修法**：
+  - clone 列表改为从 `.governance/config.json` 的 `agents[].clone_dir` 取（去掉 core），定位规则与 sync_infra 一致；
+  - 缓存改为每个项目一个文件（按路径哈希，同 repo-health 的做法）。原来全机共用一个文件：一个项目的提示会出现在另一个项目里，没有 clone 的项目会一直返回旧提示；
+  - 单 agent 项目直接返回，不读写缓存；
+  - 去掉了 `.get(k, default)`。
+- 同类问题一并改：`/update-skill` 第 4 步的循环、`/audit` 第 2 步也写死了旧名字。现在都从 config 取，并用各 clone 自己的 hook（P-0137）。
+- **测试**：新增 4 个，用真实 git clone 跑整个 hook。对照修复前的 hook，3 个失败（业务 clone 不做检查那条两边都过）。全套 752 个通过，command-guard 42/42，boundary 57/57，doctor 正常，audit 0/75。
+- **只读验证 deva-vani**：修复后能找到 3 个 clone（原来是 0 个）。他们今天 13:00 已同步，现在不落后，不报警，符合预期。
+- 版本仍是 0.54.0（未发布），本修复随 0.54.0 一起发。机器上旧的共用缓存 `~/.claude/cache/drift_check.json` 不再被读，可以删。
+
 ### 2026-11-20 — P-0140 第 2 阶段：检测与候选检查（0.54.0，本地提交，未发布）
 
 - **sync_infra**（core 的 `/wrap-up` 第 5 步运行）新增三项检查：
@@ -155,39 +168,3 @@ an initial copy; `rotate_state.py` ships in `tools/`).
 - **和批准时不同的一处（已请 owner 裁定）**：目标是已存在的目录时（`mv a.md done/`），会记录目录下第一层的文件。更深层的仍然会报警。
 - **测试**：新测试 15 个，全套 558 通过，command-guard 42/42，doctor OK（hooks=25、hooks_registered=24），wheel 干净。
 - **待办**：owner 确认后发布；然后请 deva-vani 重放这次的现场情形。
-
-### 2026-11-13 — 发布 v0.52.0（P-0137 + 撤回标题提示）
-
-- **发布**：owner 说"发布"。
-  - 推送 f73ed4f..e84d887。
-  - GitHub Release v0.52.0（Latest），CI run 43353850530 成功。
-  - PyPI 上 0.52.0 有 wheel 和 sdist。
-- **通知 deva-vani**（会话 agent-core-a2）：请他们升级，然后在 core 跑 `python tools/sync_infra.py` 并回报结果，这是 P-0137 的消费者检查。
-  - 发布时只读查看了他们的通知：platform 5 条未确认；experience 1 条未确认、1 条已确认；content 0 条未确认、3 条已确认。
-  - owner 说"没有显示了"。
-- **P-0133**：owner 用的是 WezTerm 里的 Git Bash，`gchub` 别名就在那里。
-  - 这个会话是用普通的 `claude` 恢复的，所以出现了 `[WARN]`。
-  - 下次用 `gchub -c` 或 `gchub --resume` 恢复，确认不再出现 `[WARN]`，然后就可以结案。
-- **仍在进行**：
-  - P-0136：等现场验证第 1–3 步；
-  - P-0137 Phase 3：等各消费者跑检查；
-  - P-0135：和 P-0136 一起结案。
-
-### 2026-11-13 — 撤回会话标题提示（并入 0.52.0，未发布）
-
-- **现场发现**（deva-vani 升到 0.51.3 后）：
-  - ListAgents 里的会话名变成了 "[ALERT 5] platform" 和 "[ALERT 1] experience"。
-  - 会话标题同时也是会话之间互发消息的地址，所以 platform 原来的名字 agent-platform-f2 不再能收到消息。
-  - alert 数量每变一次，名字就跟着改一次；把 agent 名放在前面也一样会改地址。
-- **撤回内容**：
-  - 删掉 `notice-title.py`、它在 manifest 和 FAIL_OPEN 里的登记、`ownership.title_update` / `alert_title`，以及 `foreign-change-notice` 里设置标题的代码。
-  - 删掉 7 个标题测试，新增 1 个防回归测试：确认没有通知类的 UserPromptSubmit hook，SessionStart 也不设标题。
-  - 契约改为 1.2.1，core-manual §15 同步更新。
-  - 保留 `notice_title.json` 的忽略规则。
-  - upgrade 时会删掉已经装上的 notice-title.py（在 hub 上验证过）。
-- **已通知 deva-vani**：
-  - 发消息前先用 ListAgents 重新查名字；
-  - 已被改掉的标题会一直保留，可以用 /rename 改回来或开新会话；
-  - 在 0.51.3 下确认 alert 会再改一次名字。
-- **教训**：两次想借 Claude Code 自带的渠道逼 owner 注意，都弄坏了 agent 依赖的东西：输入里会夹着同伴消息，标题又是同伴的地址。以后的提示只能放在没有 agent 依赖的地方，候选有可选的状态栏片段或待办台。
-- **测试**：全部 543 个通过，command-guard 42/42，doctor 正常（注册了 23 个 hook）。
