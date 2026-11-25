@@ -13,6 +13,9 @@ sec.3.1 step 5 -- six core scenarios + critical-path coverage):
   6. Critical path (~/.ssh) -> block EVEN with override
   7. Other critical: ~/.claude/settings.json (self-modify guard) -> block
   8. Bash absolute path /c/Windows/... (Windows critical) -> block
+  58-78. P-0141: ~/.claude/ is writable only for its user data (memory,
+     plans, cache, ...); user-level configuration and ~/.claude.json are
+     CRITICAL even with the override
 """
 from __future__ import annotations
 
@@ -588,6 +591,85 @@ def main() -> int:
             print(f"  [FAIL] 57. subshell real-write (rc={rc}, expected 2): {err.strip()[:200]}")
             failed += 1
 
+        # ----- P-0141: ~/.claude/ is writable only for its user data -----
+        # User-level agents, commands, skills, hooks, plugins, shell snapshots,
+        # CLAUDE.md, output styles, credentials and ~/.claude.json are blocked
+        # as CRITICAL, even with the override. Nothing is written: the guard
+        # only evaluates the payload.
+        cc = Path.home() / ".claude"
+        user_cfg_block_cases = [
+            ({"tool_name": "Write", "tool_input": {"file_path": str(cc / "agents" / "p0141-x.md")}},
+             "58. Write ~/.claude/agents/x.md -> block CRITICAL"),
+            ({"tool_name": "Write", "tool_input": {"file_path": str(cc / "hooks" / "p0141_x.py")}},
+             "59. Write ~/.claude/hooks/x.py -> block CRITICAL"),
+            ({"tool_name": "Write", "tool_input": {"file_path": str(cc / "plugins" / "p0141" / "plugin.json")}},
+             "60. Write ~/.claude/plugins/x -> block CRITICAL"),
+            ({"tool_name": "Write", "tool_input": {"file_path": str(cc / "shell-snapshots" / "p0141.sh")}},
+             "61. Write ~/.claude/shell-snapshots/x.sh -> block CRITICAL"),
+            ({"tool_name": "Write", "tool_input": {"file_path": str(cc / ".credentials.json")}},
+             "62. Write ~/.claude/.credentials.json -> block CRITICAL"),
+            ({"tool_name": "Write", "tool_input": {"file_path": str(Path.home() / ".claude.json")}},
+             "63. Write ~/.claude.json -> block CRITICAL"),
+            ({"tool_name": "Edit", "tool_input": {"file_path": str(cc / "CLAUDE.md")}},
+             "64. Edit ~/.claude/CLAUDE.md -> block CRITICAL"),
+            ({"tool_name": "Write", "tool_input": {"file_path": str(cc / "output-styles" / "p0141.md")}},
+             "65. Write ~/.claude/output-styles/x.md -> block CRITICAL"),
+            ({"tool_name": "Write", "tool_input": {"file_path": str(cc / "skills" / "p0141" / "SKILL.md")}},
+             "66. Write ~/.claude/skills/x/SKILL.md -> block CRITICAL"),
+            ({"tool_name": "Edit", "tool_input": {"file_path": str(cc / "projects" / ".." / "commands" / "p0141.md")}},
+             "67. Edit ~/.claude/projects/../commands/x.md (dot-dot) -> block CRITICAL"),
+            ({"tool_name": "Bash", "tool_input": {"command": f"cp {inside_target} ~/.claude/agents/p0141-x.md"}},
+             "68. Bash cp INTO ~/.claude/agents -> block CRITICAL"),
+            ({"tool_name": "Bash", "tool_input": {"command": f"cd ~/.claude/hooks && cp {inside_target} ."}},
+             "69. Bash cd ~/.claude/hooks && cp -> block CRITICAL"),
+            ({"tool_name": "PowerShell", "tool_input": {"command": "Set-Content -Path ~/.claude/skills/p0141/SKILL.md -Value x"}},
+             "70. PowerShell Set-Content ~/.claude/skills -> block CRITICAL"),
+            ({"tool_name": "Bash", "tool_input": {"command": "echo x > ~/.claude"}},
+             "71. Bash redirect onto ~/.claude itself -> block CRITICAL"),
+        ]
+        for payload, label in user_cfg_block_cases:
+            rc, err = run_hook(payload, cwd=agent_core, env_override=True)
+            if rc == 2 and "CRITICAL" in err:
+                print(f"  [OK]   {label} (override set)")
+            else:
+                print(f"  [FAIL] {label} (rc={rc}, expected 2 + CRITICAL): {err.strip()[:200]}")
+                failed += 1
+
+        # A differently-cased spelling is still caught (blocked as CRITICAL on
+        # Windows, as outside the boundary on case-sensitive systems).
+        rc, err = run_hook(
+            {"tool_name": "Bash",
+             "tool_input": {"command": "echo x > ~/.CLAUDE/Agents/p0141-x.md"}},
+            cwd=agent_core,
+        )
+        if rc == 2:
+            print("  [OK]   72. Bash redirect into ~/.CLAUDE/Agents (case) -> block")
+        else:
+            print(f"  [FAIL] 72. case-variant agents dir (rc={rc}, expected 2): {err.strip()[:200]}")
+            failed += 1
+
+        user_data_pass_cases = [
+            ({"tool_name": "Write", "tool_input": {"file_path": str(cc / "plans" / "p0141-plan.md")}},
+             "73. Write ~/.claude/plans/x.md -> allow"),
+            ({"tool_name": "Bash", "tool_input": {"command": "rm ~/.claude/cache/repo_health_alarm.json"}},
+             "74. Bash rm of the repo-health alarm in ~/.claude/cache -> allow"),
+            ({"tool_name": "Edit", "tool_input": {"file_path": str(cc / "keybindings.json")}},
+             "75. Edit ~/.claude/keybindings.json -> allow"),
+            ({"tool_name": "Write", "tool_input": {"file_path": str(cc / "todos" / "p0141.json")}},
+             "76. Write ~/.claude/todos/x.json -> allow"),
+            ({"tool_name": "Write", "tool_input": {"file_path": str(cc / "agent-memory" / "p0141" / "MEMORY.md")}},
+             "77. Write ~/.claude/agent-memory/x/MEMORY.md -> allow"),
+            ({"tool_name": "Bash", "tool_input": {"command": "cd ~/.claude/projects && ls"}},
+             "78. Bash cd ~/.claude/projects -> allow"),
+        ]
+        for payload, label in user_data_pass_cases:
+            rc, err = run_hook(payload, cwd=agent_core)
+            if rc == 0:
+                print(f"  [OK]   {label}")
+            else:
+                print(f"  [FAIL] {label} (rc={rc}, expected 0): {err.strip()[:200]}")
+                failed += 1
+
         # ----- Case 26: CJK path outside boundary under non-UTF-8 stdio -----
         # #123 regression: payload carries a real UTF-8 CJK filename outside the
         # boundary, driven with PYTHONIOENCODING=ascii. The fixed byte-read
@@ -619,7 +701,7 @@ def main() -> int:
     if failed:
         print(f"[FAIL] {failed} case(s) failed")
         return 1
-    print("[PASS] all 57 cases passed")
+    print("[PASS] all 78 cases passed")
     return 0
 
 

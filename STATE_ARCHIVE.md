@@ -5,6 +5,63 @@
 
 ---
 
+### 2026-11-17 — 发布 v0.53.0（P-0139 决策卡）
+
+- **发布**：owner 说"发布 0.53.0"。
+  - 推送 951b6a6..d9e4256。
+  - GitHub Release v0.53.0（Latest），CI run 44006532167 成功。
+  - PyPI 的 simple 索引已有 0.53.0 的 wheel 和 sdist；JSON API 还停在 0.52.1，是 CDN 延迟。
+- **通知 deva-vani**（会话 agent-core-14）：按 owner 的要求，请他们在自己的会话里取得 owner 亲口确认，再确认那 7 条误报告警。我这边转达的消息不能算作确认。
+  - 他们回复：7 条早已确认，都有 owner 的原话。platform 6 条于 11-16 在 platform 会话里确认；experience 1 条于 11-17 在 core 会话里确认（owner 说"两条 alert 确认 ack"）。
+  - 同一句话也确认了 P-0136 第 3 步探针产生的告警 9c47aa。
+  - 现在 platform 和 experience 都没有未确认的通知。
+- **P-0136 现场验证**：
+  - 第 3 步通过：告警写着"before edit:Edit by content; actor unknown"，和预期一致。
+  - 第 1、2 步在等两个新开的 content 会话。
+- 他们要等 P-0136 现场验证结束，再一次升级到 0.53.0（已包含 0.52.1）；之后我再发 P-0138 的重放步骤。
+- **仍在进行**：
+  - P-0136 现场验证（deva-vani）；
+  - P-0138 第 2 阶段（重放）；
+  - P-0139 第 2 阶段（owner 在 deva-vani 看到决策卡）；
+  - P-0133（`gchub -c` 确认）。
+
+### 2026-11-17 — 发布 v0.52.1（P-0138）；P-0139 Phase 1：决策卡成为 gc 自带能力（0.53.0，未发布）
+
+- **发布 0.52.1**：owner 说"确认发布"。
+  - 推送 b35b5ec..951b6a6。
+  - GitHub Release v0.52.1（Latest），CI run 44003631124 成功。
+  - PyPI 上 0.52.1 有 wheel 和 sdist。
+  - deva-vani 正在 0.52.0 上做 P-0136 现场验证，验证完再升级。
+- **P-0138 目录处理**：owner 说"保留"。
+- **P-0139**：owner 说"批准"，默认值照卡执行：始终开启、不加配置项；只警告不拦截；加每次提醒；0.53.0。
+  - 新增通用 skill `skills/owner-decision-card.md`（theme: universal）。
+  - `constitution-reminder.py` 每次提醒加一句，指向这份 skill。
+  - `proposal_lib`：
+    - 提案模板开头加"决策卡"一节；
+    - 新增 `decision_card_adequacy`；
+    - submit/approve 时缺卡、仍是占位符或超过 8 行只警告；
+    - `--allow-no-card` 可关掉警告。
+  - `/proposal`、`/upgrade` 第 4 步、core-manual §6 和 §17 都已更新；合同 `proposal_gate_schema.md` 升到 1.2.0；版本 0.53.0。
+  - 测试：新测试 11 个，全套 569 通过，command-guard 42/42，doctor OK，audit_knowledge 健康，wheel 干净。
+  - P-0139 自己也加上了"决策卡"一节，检查通过。
+- **待办**：0.53.0 发布要 owner 确认；P-0136 现场验证结果在等 deva-vani。
+
+### 2026-11-17 — P-0138 Phase 1：shell 写入也记入日志（0.52.1，未发布）
+
+- **owner 说"批准P-0138"**，三个默认值照卡执行：所有分区目标都记；命令失败也记；版本 0.52.1。
+- **改动**：
+  - 解析 shell 写入目标的代码从 scope-guard 移到 `_guard_common.shell_write_targets`。拦截和记日志用同一个函数，scope-guard 的行为不变（`test_shared_state_partitions.py` 46 个照过）。
+  - `ownership.py`：VIAS 加 `bash`；新增 `shell_targets`；`capture_before` 和 `journal_edit` 处理 Bash。
+  - `own-write-capture.py`：Bash 命令里没有 shared_state 目标时，不导入包直接退出。
+  - 新 hook `own-write-journal-failure.py`（PostToolUseFailure），已登记为 fail-open importer。
+  - manifest：两个 own-write hook 的 matcher 加 Bash，并加入新 hook。
+  - 合同 `shared_state_ownership.md` 升到 1.3.0；core-manual §15；版本 0.52.1。
+- **核实**：本机 Claude Code 2.1.286 有 PostToolUseFailure 事件，查的是二进制，公开 changelog 里没写。按 settings 文档，不认识这个事件的旧版客户端只跳过这一条。
+- **和批准时不同的一处（已请 owner 裁定）**：目标是已存在的目录时（`mv a.md done/`），会记录目录下第一层的文件。更深层的仍然会报警。
+- **测试**：新测试 15 个，全套 558 通过，command-guard 42/42，doctor OK（hooks=25、hooks_registered=24），wheel 干净。
+- **待办**：owner 确认后发布；然后请 deva-vani 重放这次的现场情形。
+
+
 ### 2026-11-13 — 发布 v0.52.0（P-0137 + 撤回标题提示）
 
 - **发布**：owner 说"发布"。

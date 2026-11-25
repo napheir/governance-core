@@ -9,6 +9,7 @@
 - `tools/check_scope.py` (pre-commit gate and branch audit);
 - `tools/sync_infra.py` (detection, run by core);
 - `tools/candidate.py` (hub promote check);
+- `tools/session-boundary-guard.py` (`USER_DATA_ALLOW`, user-global copy, §1.2);
 - `clauses/art_12_scope_enforcement.md` §2.
 
 An execution file decides what Claude Code runs for an agent. It is either one of the agent's own guards and their wiring, or a definition that Claude Code loads and may execute: hooks, MCP servers, permission modes, pre-approved tools, shell injection. Non-core agents never write execution files; core does (P-0140).
@@ -53,6 +54,20 @@ The user-level `~/.claude/` reaches every project on the machine, and Claude Cod
 | `harness` | `.claude/shell-snapshots`, `.claude/session-env` and `.claude/daemon`, and everything under them. These hold Claude Code's own shell and session state: the shell snapshot is sourced before each Bash command. |
 
 The rest of `~/.claude/` is not an execution file: project memory and transcripts under `.claude/projects/`, plans, logs, caches, file history. `execution_target_kind(target, repo_root, home)` checks an absolute target in the clone first, then under `home` (default: the user's home).
+
+### 1.2 User level, every session
+
+§1.1 binds business agents. For every session on the machine, core and single-agent projects included, the user-global session-boundary-guard allows writes under `~/.claude/` only to user data (P-0141). `USER_DATA_ALLOW` lists it, relative to `~/.claude/`:
+
+| entry | covers |
+|-------|--------|
+| `projects/` | project memory and transcripts |
+| `plans/`, `todos/`, `file-history/` | plan files, todo lists, file history |
+| `cache/` | caches, including the repo-health alarm the owner clears with `rm` |
+| `agent-memory/` | sub-agent memory |
+| `keybindings.json`, `hook-payload-debug.log` | these two files only |
+
+An entry ending in `/` covers that directory and everything below it. Everything else under `~/.claude/` is blocked as a critical path, override or not: agents, commands, skills, hooks, plugins, shell and session state, `CLAUDE.md`, output styles, `.credentials.json`. So is `~/.claude.json`. The list is default-deny: a location a later Claude Code release adds is blocked until it is listed. The owner changes user-level configuration with `!`.
 
 ## 2. Prevention
 
@@ -101,8 +116,9 @@ The hooks folder is compared recursively, `_gc_auth/` included. `__pycache__/` i
 - **Writes that bypass the guards.** The guards do not see writes made by interpreters (a script, `node -e`, PowerShell cmdlets), by MCP tools or by hook processes. §4 detects the effect at core's next wrap-up. Until then, a broken guard stays broken.
 - **MCP tool calls** are not guarded (P-0140 OQ3, deferred). Which tools an agent has is set in files that are core-only under §1.
 - **Nested skill directories under `learned/`.** A business agent can write `learned/<d>/<file>` unless the file is named `SKILL.md`. §4 still reports any `SKILL.md`.
-- **User level, outside a business role.** §1.1 binds only business agents in multi-agent projects. Core sessions, and every session of a single-agent project, can still write user-level execution files. So can any session whose writes the guards do not parse. Closing this for every session is a user-global guard change (P-0141).
-- **User level is a listed set.** §1.1 lists the locations known on 2026-11-20. Other Claude Code state under `~/.claude/` stays writable by a business agent until it is listed here (or until P-0141).
+- **User level, writes the guards do not parse.** §1.2 covers the writes session-boundary-guard parses: Edit/Write paths and the shell patterns it recognizes. A session can still write `~/.claude/` through an interpreter script, an MCP tool or a hook process.
+- **The user-global guard is installed by hand.** §1.2 holds on a machine only once the owner has copied the hook into `~/.claude/hooks/`. `governance-core upgrade` does not touch that copy.
+- **User level is a listed set for business agents.** §1.1 lists the locations known on 2026-11-20 for edit-write-guard and scope-guard. §1.2 is default-deny, so a newer location is still blocked there.
 - **No detection at user level.** §4 reads only clones; nothing re-checks `~/.claude/` after the fact.
 - **Settings keys other than `hooks`.** Command-bearing settings such as a status line are covered by §2 only; §4 checks hook entries. An allow-listed settings file is not checked at all.
 - **Bytecode.** §4 does not compare `__pycache__/`; a planted `.pyc` is stopped by §2 only.
@@ -112,4 +128,4 @@ The hooks folder is compared recursively, `_gc_auth/` included. `__pycache__/` i
 SemVer. Minor = a new kind, path or marker. Major = a change to who may write execution files (needs a `proposals/` entry).
 
 **Changes.**
-- **1.0.0** (P-0140): initial version.
+- **1.0.0** (P-0140, P-0141): initial version.

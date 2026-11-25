@@ -2,7 +2,7 @@
 title: Scope Enforcement Mechanism (Constitution Article 12 §3 detail)
 status: active
 created: 2026-05-07
-updated: 2026-06-24
+updated: 2026-11-25
 owner: core
 carrier_class: reference
 tags: [governance, scope, security, art12, hooks, boundary]
@@ -131,9 +131,13 @@ data-source-guard.py / sensi-guard.py 等，确保 Claude Code 每次工具
 - `/Windows/`
 - `~/.claude/settings.json` 自身
 - `~/.claude/settings.local.json`
+- `~/.claude.json`、`~/.claude/.credentials.json`
+- `~/.claude/` 下用户数据以外的一切（P-0141）：agents、commands、skills、hooks、plugins、shell 快照、`CLAUDE.md`、output styles 等
 - 其他 vendor 内置敏感路径
 
 `CLAUDE_BOUNDARY_OVERRIDE=1` 不能解锁这层（hard-block layer）。
+
+`~/.claude/` 不在任何项目边界内，所以 Claude Code 工具正常写入的用户数据不论边界一律放行：`projects/`（记忆与会话记录）、`plans/`、`cache/`、`todos/`、`agent-memory/`、`file-history/`、`keybindings.json`、`hook-payload-debug.log`（守卫里的 `USER_DATA_ALLOW`，契约见 `contracts/execution_files.md` §1.2）。清单是 default-deny：Claude Code 以后新增的位置在列入之前一律被拦。
 
 ## 4. Override channel + bootstrap
 
@@ -148,13 +152,19 @@ data-source-guard.py / sensi-guard.py 等，确保 Claude Code 每次工具
 审计：用法写入 `~/.claude/cache/boundary_override_audit.jsonl`，每次
 override 留痕（时间、命令、目标路径）。
 
-### Bootstrap installer
+### 安装与更新
 
-文件：`tools/install_session_boundary_guard.ps1`
+用户全局副本由 user 自己安装：把项目里已安装的 `tools/session-boundary-guard.py` 和
+`tools/derive_session_boundary.py` 复制到 `~/.claude/hooks/`。可以在终端里做，也可以在
+Claude Code 里加 `!` 前缀做，例如在项目根目录运行：
 
-约束：**必须**由 user 在 PowerShell 终端**直接运行**（不在 Claude
-session 内），否则 self-install 会被现有 boundary 阻断（installer 要写
-~/.claude/hooks/session-boundary-guard.py，本身在 boundary 外）。
+```bash
+cp tools/session-boundary-guard.py tools/derive_session_boundary.py ~/.claude/hooks/
+cmp tools/session-boundary-guard.py ~/.claude/hooks/session-boundary-guard.py && echo same
+```
+
+agent 不能代做：`~/.claude/hooks/` 是用户级配置，守卫会拦（P-0141）。
+`governance-core upgrade` 只更新项目里的副本，不碰这份；升级后如果守卫有变化，要再复制一次。
 
 ## 5. Cross-references
 

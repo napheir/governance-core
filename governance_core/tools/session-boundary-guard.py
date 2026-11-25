@@ -7,8 +7,9 @@ tool coverage extended to all write-shaped tools (P-0121; #135).
 
 Boundary discovery: imports from peer derive_session_boundary.py if
 present; falls back to inline-equivalent when run as a single-file
-deployment under ~/.claude/hooks/. The bootstrap installer copies BOTH
-files into ~/.claude/hooks/ so import works there.
+deployment under ~/.claude/hooks/. The owner copies BOTH files into
+~/.claude/hooks/ so import works there (`governance-core upgrade` does
+not; after P-0141 an agent cannot either -- see core-manual section 19).
 
 Behavior:
   0. Shape-based gating (P-0121). A tool is write-gated if its tool_input
@@ -25,7 +26,14 @@ Behavior:
      reliably detect in-process injection on all platforms, but the LLM
      also cannot easily inject into a sibling hook process).
   3. Critical paths (~/.ssh, ~/.aws, ~/.docker, Windows system dirs,
-     ~/.claude/settings.json) are ALWAYS blocked, even with override.
+     ~/.claude/settings.json, ~/.claude.json) are ALWAYS blocked, even with
+     override.
+  3b. Under ~/.claude/ only the user data on USER_DATA_ALLOW (memory and
+     transcripts, plans, cache, todos, ...) is writable, whatever the
+     boundary. Everything else there (agents, commands, skills, hooks,
+     plugins, shell snapshots, CLAUDE.md, ...) is user-level Claude Code
+     configuration: blocked like a critical path, override or not (P-0141).
+     The owner changes it with `!`, including installing this hook.
   4. Path-write tools: check the mapped path field against boundary.
   5. Command tools: extract candidate write paths from the command via
      heuristics (cd targets, redirects, mkdir / cp / mv / rm / git init,
@@ -89,7 +97,30 @@ CRITICAL_PATH_PATTERNS = [
     # Hook-config self-modification prevention
     "/.claude/settings.json",
     "/.claude/settings.local.json",
+    # User-scope MCP servers and per-project trust flags; Claude Code login
+    "/.claude.json",
+    "/.claude/.credentials.json",
 ]
+
+# The only paths under ~/.claude/ a session may write (P-0141): user data
+# that Claude Code's tools legitimately write -- auto-memory and transcripts,
+# plans, caches (incl. the repo-health alarm the owner clears with rm),
+# todos, sub-agent memory, file history, keybindings, the hook payload debug
+# log. Relative to ~/.claude/, compared case-insensitively on Windows. An
+# entry ending in "/" covers that directory and everything below it; any
+# other entry is one exact file. Default-deny: everything else under
+# ~/.claude/ is harness configuration or code that Claude Code loads, and a
+# location a future Claude Code release adds is protected until listed.
+USER_DATA_ALLOW = (
+    "projects/",
+    "plans/",
+    "cache/",
+    "todos/",
+    "agent-memory/",
+    "file-history/",
+    "keybindings.json",
+    "hook-payload-debug.log",
+)
 
 # Discard / device sinks -- never real files on disk. A redirect to one of
 # these (`2>/dev/null`, `>/dev/null`, `2>NUL`) is a stdout/stderr discard,
@@ -421,8 +452,9 @@ def block(reason: str, target: str, boundary: Boundary, *, critical: bool) -> "N
     )
     if critical:
         sys.stderr.write(
-            "  Note: critical paths (~/.ssh, AppData system dirs, "
-            "~/.claude/settings.json, etc.) are ALWAYS denied --\n"
+            "  Note: critical paths (~/.ssh, Windows system dirs, "
+            "~/.claude/settings.json, ~/.claude.json,\n"
+            "  ~/.claude/ outside its user data, etc.) are ALWAYS denied --\n"
             "  CLAUDE_BOUNDARY_OVERRIDE=1 does NOT lift this layer.\n"
         )
     else:
@@ -442,19 +474,36 @@ def block(reason: str, target: str, boundary: Boundary, *, critical: bool) -> "N
     sys.exit(2)
 
 
-def is_in_user_claude_dir(target: str | Path) -> bool:
-    """True if target is under ~/.claude/ (Claude's own user-data dir).
+def _match_key(p: str) -> str:
+    """Case-fold a normalized path the way the OS compares it (forward slashes)."""
+    return os.path.normcase(p).replace("\\", "/")
 
-    Memory store, cache, hook scripts -- legitimate writes that the
-    Memory tool / hooks themselves perform. Allowed regardless of
-    project boundary, EXCEPT for paths matching CRITICAL_PATH_PATTERNS
-    (e.g. ~/.claude/settings.json -- still blocked). The exemption is
-    checked AFTER critical-paths so self-modify of hook config remains
-    denied.
+
+def user_claude_rel(target: str | Path) -> str | None:
+    """Return target's path relative to ~/.claude/, or None when outside it.
+
+    Both sides are resolved first (so `..`, links and Git Bash `/c/...`
+    spellings cannot step around the check) and compared case-insensitively
+    on Windows. ~/.claude itself yields "".
     """
-    norm = normalize_path_for_match(target)
-    home_norm = str(Path.home().resolve()).replace("\\", "/")
-    return norm.startswith(home_norm + "/.claude/")
+    key = _match_key(normalize_path_for_match(target))
+    base = _match_key(normalize_path_for_match(Path.home() / ".claude"))
+    if key == base:
+        return ""
+    if key.startswith(base + "/"):
+        return key[len(base) + 1:]
+    return None
+
+
+def is_user_data(rel: str) -> bool:
+    """True if a ~/.claude/-relative path is covered by USER_DATA_ALLOW."""
+    for entry in USER_DATA_ALLOW:
+        if entry.endswith("/"):
+            if rel == entry[:-1] or rel.startswith(entry):
+                return True
+        elif rel == entry:
+            return True
+    return False
 
 
 def check_target(
@@ -466,7 +515,7 @@ def check_target(
 ) -> None:
     """Check a single target path; block if disallowed."""
     # Always check critical paths first (override does not bypass these,
-    # nor does the ~/.claude/ exemption below)
+    # nor does the ~/.claude/ user-data allowance below)
     crit = hits_critical_path(target)
     if crit:
         block(
@@ -474,14 +523,20 @@ def check_target(
             target=target, boundary=boundary, critical=True,
         )
 
-    # ~/.claude/ exemption: Memory store + cache + hook scripts are
-    # legitimate writes by the Memory tool / by hooks themselves. Allow
-    # even when outside the project boundary, because there is no
-    # project boundary that includes ~/.claude/ -- it is the Claude
-    # harness's own user-data root, and forbidding writes here would
-    # break auto-memory and hook self-update entirely.
-    if is_in_user_claude_dir(target):
-        return
+    # ~/.claude/ (P-0141): no project boundary includes it, so the user data
+    # Claude Code's own tools write there (auto-memory, plans, cache, ...) is
+    # allowed whatever the boundary. Everything else under it is user-level
+    # configuration or code that every session on this machine loads; it is
+    # denied like a critical path, before the boundary and override checks.
+    rel = user_claude_rel(target)
+    if rel is not None:
+        if is_user_data(rel):
+            return
+        block(
+            "user-level Claude Code configuration (~/.claude/ outside its "
+            "user data, P-0141); the owner changes it with `!`",
+            target=target, boundary=boundary, critical=True,
+        )
 
     # Boundary check
     inside = is_inside_boundary(target, boundary.path)
@@ -533,8 +588,8 @@ def check_repo_health_alarm() -> None:
         "  Inspect repo damage, then run from PowerShell terminal:\n"
         f"    Remove-Item '{alarm_path}'\n"
         "  (or in CC: 'rm ~/.claude/cache/repo_health_alarm.json' --\n"
-        "  the alarm file path is exempt from boundary check by the\n"
-        "  ~/.claude/ exemption, so the rm passes once you confirm.)\n"
+        "  ~/.claude/cache/ is user data on the guard's allow list,\n"
+        "  so the rm passes once you confirm.)\n"
     )
     sys.exit(2)
 

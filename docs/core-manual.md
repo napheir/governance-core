@@ -1144,7 +1144,7 @@ Multi-agent projects only. Contract: `contracts/execution_files.md`. An executio
 
 **Prevention (non-core agents).**
 - edit-write-guard and scope-guard block every write to an execution file, through Edit/Write or a parsed shell write. The allow rules cannot grant one, so a role file is changed by core.
-- The rest of `.claude/` stays writable, including flat learned skills under `.claude/skills/learned/` and `.usage.json`. So does the rest of `~/.claude/` (project memory, plans).
+- The rest of `.claude/` stays writable, including flat learned skills under `.claude/skills/learned/` and `.usage.json`. So does the user data in `~/.claude/` (project memory, plans; §19).
 - `check_scope.py --staged-only` refuses a staged execution file (`EXECUTION_FILE(<kind>)`) unless it equals the core ref. The branch audit never passes one by the allow rules.
 
 **Detection (core, `/wrap-up` Step 5, `tools/sync_infra.py`).**
@@ -1164,4 +1164,23 @@ Multi-agent projects only. Contract: `contracts/execution_files.md`. An executio
 
 **Supply chain (hub).** `candidate.py promote --decision promoted` refuses an envelope whose `.md` payload carries any marker, whatever its kind; nothing is copied or recorded. `--decision rejected` still records. A package test asserts that no shipped agent, command or skill carries a marker.
 
-**Limits** (contract §7). Writes the guards do not parse (interpreters, MCP tools, hook processes) are caught only by the next detection run. Core sessions and single-agent projects can still write user-level execution files; P-0141 proposes closing that in the user-global session-boundary-guard.
+**Limits** (contract §7). Writes the guards do not parse (interpreters, MCP tools, hook processes) are caught only by the next detection run. For core sessions and single-agent projects, the user-level part is covered by the user-global session-boundary-guard (§19).
+
+## 19. User-level `~/.claude/` for every session (P-0141, v0.54.0)
+
+Contract: `contracts/execution_files.md` §1.2. The user-global session-boundary-guard now lets every session on the machine write only user data under `~/.claude/`:
+- `projects/` (memory and transcripts), `plans/`, `cache/`, `todos/`, `agent-memory/`, `file-history/`;
+- the two files `keybindings.json` and `hook-payload-debug.log`.
+
+Everything else there (agents, commands, skills, hooks, plugins, shell and session state, `CLAUDE.md`, output styles, `.credentials.json`) and `~/.claude.json` is blocked as CRITICAL, with or without `CLAUDE_BOUNDARY_OVERRIDE=1`. Reads stay allowed. The block reads `user-level Claude Code configuration (~/.claude/ outside its user data, P-0141)`.
+
+**The owner changes user-level configuration**, in a terminal or with a `!` prefix in Claude Code. A missing legitimate path is fixed by adding it to `USER_DATA_ALLOW` in `governance_core/tools/session-boundary-guard.py` and the contract table.
+
+**Installing the guard.** The enforcing copy is `~/.claude/hooks/session-boundary-guard.py`; `governance-core upgrade` does not touch it, and after this change an agent cannot write it. After a release that changes the guard, the owner copies it from a project root (in the hub, from the package source):
+
+```bash
+cp governance_core/tools/session-boundary-guard.py ~/.claude/hooks/session-boundary-guard.py
+cmp governance_core/tools/session-boundary-guard.py ~/.claude/hooks/session-boundary-guard.py && echo same
+```
+
+In a consumer project the source is `tools/session-boundary-guard.py`. `derive_session_boundary.py` sits next to it in `~/.claude/hooks/` and is copied the same way when it changes.

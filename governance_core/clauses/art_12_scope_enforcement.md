@@ -48,6 +48,7 @@ Scope 外的文件对 agent 为**只读**（可通过 Read/Grep/Glob 访问，�
   不能跨项目越界写：Layer 5 session-boundary-guard hook
   (`~/.claude/hooks/`)，default-deny 边界外路径，critical paths
   （`~/.ssh/`、`~/.aws/` 等）永不豁免。
+  - `~/.claude/` 下只放行用户数据（项目记忆、plans、cache 等，`contracts/execution_files.md` §1.2）；其余用户级配置和 `~/.claude.json` 按 critical path 处理，任何会话都不能写，由 owner 用 `!` 修改（P-0141）。
 
 两组互补——前者管 intra-project scope，后者管 extra-project boundary。
 
