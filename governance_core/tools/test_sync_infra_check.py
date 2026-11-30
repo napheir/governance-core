@@ -9,7 +9,9 @@ the installer is the only wiring model, clones are found next to the core
 clone, and sync_infra only reports: missing clones, foreign or missing hook
 registrations (FAIL), wide allow entries and copy drift (WARN). Since P-0140
 it also compares each clone's guards with core's and reports execution
-content the owner has not approved (contracts/execution_files.md §4).
+content the owner has not approved (contracts/execution_files.md §4). Since
+P-0143 an approval is a pin for one agent and one exact content
+(execution_file_pins); execution_file_allow is retired and only WARNs.
 
 Run from repo root:
     python -m pytest tools/test_sync_infra_check.py -q
@@ -176,11 +178,21 @@ def _checks(report: dict, name: str = "a") -> list:
     return sorted((f["check"], f["level"]) for f in report["clones"][name]["findings"])
 
 
-def _set_allow(clones: dict, allow: object) -> None:
+def _set_config(clones: dict, key: str, value: object) -> None:
     path = clones["core"] / ".governance" / "config.json"
     cfg = json.loads(path.read_text(encoding="utf-8"))
-    cfg["execution_file_allow"] = allow
+    cfg[key] = value
     path.write_text(json.dumps(cfg), encoding="utf-8")
+
+
+def _blob(clone: Path, rel: str) -> str:
+    return subprocess.run(["git", "-C", str(clone), "hash-object", "--", rel],
+                          capture_output=True, encoding="utf-8", check=True).stdout.strip()
+
+
+def _pin(clones: dict, agent: str, rel: str) -> None:
+    """Pin `rel` for `agent` at its current content in that agent's clone."""
+    _set_config(clones, "execution_file_pins", {agent: {rel: _blob(clones[agent], rel)}})
 
 
 _ROLE = ".claude/agents/a-specialist.md"
@@ -239,15 +251,40 @@ def test_runtime_state_and_bytecode_are_ignored(tmp_path: Path) -> None:
     assert code == 0 and report["clones"]["a"]["findings"] == []
 
 
-def test_role_file_with_marker_fails_until_allowed(tmp_path: Path) -> None:
+def test_role_file_with_marker_passes_only_where_pinned(tmp_path: Path) -> None:
     clones = _layout(tmp_path, nested=True)
     _everywhere(clones, _ROLE, _ROLE_WITH_MCP)
     code, report = _report(clones["core"])
     assert code == 1 and _checks(report) == [("exec-content", "FAIL")]
     assert "mcpServers" in report["clones"]["a"]["findings"][0]["detail"]
-    _set_allow(clones, [".claude/AGENTS/*.md"])  # globs, compared case-insensitively
+    _pin(clones, "a", ".claude/AGENTS/a-specialist.md")  # compared case-insensitively
     code, report = _report(clones["core"])
-    assert code == 0, report
+    assert report["clones"]["a"]["findings"] == [], report
+    assert _checks(report, "b") == [("exec-content", "FAIL")]  # a's pin is a's only
+    assert code == 1
+
+
+def test_changed_or_missing_pinned_file_fails(tmp_path: Path) -> None:
+    clones = _layout(tmp_path, nested=True)
+    _put(clones["a"], _ROLE, _ROLE_WITH_MCP)
+    _pin(clones, "a", _ROLE)
+    _put(clones["a"], _ROLE, _ROLE_WITH_MCP + b"more\n")
+    code, report = _report(clones["core"])
+    assert code == 1 and _checks(report) == [("pin-mismatch", "FAIL")]
+    (clones["a"] / _ROLE).unlink()
+    code, report = _report(clones["core"])
+    assert code == 1 and _checks(report) == [("pin-mismatch", "FAIL")]
+    assert "is missing" in report["clones"]["a"]["findings"][0]["detail"]
+
+
+def test_pin_without_markers_still_binds_content(tmp_path: Path) -> None:
+    clones = _layout(tmp_path, nested=True)
+    _put(clones["a"], _ROLE, b"---\nname: a-specialist\n---\nbody\n")
+    _pin(clones, "a", _ROLE)
+    assert _report(clones["core"])[0] == 0
+    _put(clones["a"], _ROLE, b"---\nname: a-specialist\ntools: Bash\n---\nbody\n")
+    code, report = _report(clones["core"])
+    assert code == 1 and _checks(report) == [("pin-mismatch", "FAIL")]
 
 
 def test_definitions_without_markers_pass(tmp_path: Path) -> None:
@@ -266,22 +303,22 @@ def test_command_with_injection_fails(tmp_path: Path) -> None:
     assert code == 1 and _checks(report) == [("exec-content", "FAIL")]
 
 
-@pytest.mark.parametrize("rel,allow", [
-    (".claude/skills/deploy/SKILL.md", ".claude/skills/deploy/SKILL.md"),
-    (".claude/skills/learned/x/skill.md", ".claude/skills/learned/x/skill.md"),
-    (".claude/workflows/review.js", ".claude/workflows/*"),
-    (".mcp.json", ".mcp.json"),
-    ("services/a/.claude/settings.json", "services/a/.claude"),  # the directory is reported
-    ("docs/.CLAUDE/x.md", "docs/.claude"),
+@pytest.mark.parametrize("rel,pinnable", [
+    (".claude/skills/deploy/SKILL.md", True),
+    (".claude/skills/learned/x/skill.md", True),
+    (".claude/workflows/review.js", True),
+    (".mcp.json", True),
+    ("services/a/.claude/settings.json", False),  # nested: the directory is reported
+    ("docs/.CLAUDE/x.md", False),
 ])
-def test_always_reported_execution_content(tmp_path: Path, rel: str, allow: str) -> None:
+def test_always_reported_execution_content(tmp_path: Path, rel: str, pinnable: bool) -> None:
     clones = _layout(tmp_path, nested=True)
     _put(clones["a"], rel, b"{}\n")
     code, report = _report(clones["core"])
     assert code == 1 and _checks(report) == [("exec-content", "FAIL")], report
-    _set_allow(clones, [allow])
-    code, report = _report(clones["core"])
-    assert code == 0, report
+    _pin(clones, "a", rel)
+    res = _run(clones["core"])
+    assert res.returncode == (0 if pinnable else 2), res.stdout
 
 
 @pytest.mark.parametrize("entry", [
@@ -303,11 +340,66 @@ def test_hooks_in_project_settings_fail(tmp_path: Path) -> None:
         {"hooks": [{"type": "command", "command": "echo hi"}]}]}}).encode())
     code, report = _report(clones["core"])
     assert code == 1 and _checks(report) == [("exec-content", "FAIL")]
-    _set_allow(clones, [".claude/settings.json"])
-    assert _report(clones["core"])[0] == 0
+    _set_config(clones, "execution_file_pins", {"a": {".claude/settings.json": "0" * 40}})
+    assert _run(clones["core"]).returncode == 2  # guards are never pinnable
 
 
-def test_bad_allow_config_cannot_run(tmp_path: Path) -> None:
+def test_retired_allow_only_warns(tmp_path: Path) -> None:
     clones = _layout(tmp_path, nested=True)
-    _set_allow(clones, ".claude/agents/x.md")
+    _everywhere(clones, _ROLE, _ROLE_WITH_MCP)
+    _set_config(clones, "execution_file_allow", [".claude/agents/*.md"])
+    code, report = _report(clones["core"])
+    assert code == 1  # ignored: the role file still fails
+    assert [(f["check"], f["level"]) for f in report["config"]] == [("allow-retired", "WARN")]
+    _set_config(clones, "execution_file_allow", "not even a list")
+    assert _run(clones["core"]).returncode == 1  # still only a WARN, not a crash
+
+
+@pytest.mark.parametrize("pins", [
+    [".claude/agents/x.md"],
+    {"core": {".claude/agents/x.md": "0" * 40}},
+    {"nobody": {".claude/agents/x.md": "0" * 40}},
+    {"a": {"README.md": "0" * 40}},
+    {"a": {".claude/hooks/guard.py": "0" * 40}},
+    {"a": {".claude/agents/x.md": "not-a-blob"}},
+    {"a": {".claude/agents/x.md": "A" * 40}},
+    {"a": {".claude/agents/x.md": "0" * 40, ".claude/AGENTS/X.md": "1" * 40}},
+])
+def test_bad_pins_cannot_run(tmp_path: Path, pins: object) -> None:
+    clones = _layout(tmp_path, nested=True)
+    _set_config(clones, "execution_file_pins", pins)
     assert _run(clones["core"]).returncode == 2
+
+
+def _git_core(core: Path, *args: str) -> None:
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com",
+                    "-C", str(core), *args], check=True, capture_output=True)
+
+
+def _config_checks(report: dict) -> list:
+    return [(f["check"], f["level"]) for f in report["config"]]
+
+
+def test_pins_not_committed_on_core_warn(tmp_path: Path) -> None:
+    clones = _layout(tmp_path, nested=True)
+    _put(clones["a"], _ROLE, _ROLE_WITH_MCP)
+    _pin(clones, "a", _ROLE)  # core is not even a git repo: nothing is committed
+    code, report = _report(clones["core"])
+    assert code == 0 and _config_checks(report) == [("pins-uncommitted", "WARN")]
+    assert "not committed" in report["config"][0]["detail"]
+
+
+def test_committed_pins_are_quiet_and_drift_warns(tmp_path: Path) -> None:
+    clones = _layout(tmp_path, nested=True)
+    _put(clones["a"], _ROLE, _ROLE_WITH_MCP)
+    _pin(clones, "a", _ROLE)
+    _git_core(clones["core"], "init", "-q", "-b", "master")
+    _git_core(clones["core"], "add", ".governance/config.json")
+    _git_core(clones["core"], "commit", "-q", "-m", "pins")
+    code, report = _report(clones["core"])
+    assert code == 0 and report["config"] == [], report
+    _put(clones["a"], _ROLE, _ROLE_WITH_MCP + b"v2\n")
+    _pin(clones, "a", _ROLE)  # re-pinned in the working config only
+    code, report = _report(clones["core"])
+    assert code == 0 and _config_checks(report) == [("pins-uncommitted", "WARN")]
+    assert "differ from the committed config" in report["config"][0]["detail"]

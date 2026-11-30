@@ -534,6 +534,76 @@ def execution_markers(text: str, kind: str) -> list:
     return list(dict.fromkeys(found))
 
 
+# P-0143 (contracts/execution_files.md §6): execution files the owner approved
+# for one business agent, bound to exact content. Core clone's config:
+#   "execution_file_pins": {"<agent>": {"<clone-relative path>": "<git blob id>"}}
+# Guards and nested .claude/ are never pinnable: they must equal core's.
+PIN_KINDS = ("agent", "command", "skill", "workflow", "mcp")
+_BLOB_ID = re.compile(r"^[0-9a-f]{40}(?:[0-9a-f]{24})?$")
+
+
+class PinError(ValueError):
+    """Config execution_file_pins is malformed."""
+
+
+def execution_file_pins(cfg: dict) -> dict:
+    """Validated config `execution_file_pins` as {agent: {path: blob id}}.
+
+    Optional: absent means no pins. Raises PinError when the value is not an
+    object, an agent is unknown or the core agent, a path is not a pinnable
+    execution file (PIN_KINDS) or repeats another path of the same agent
+    case-insensitively, or a blob id is not lowercase hex.
+    """
+    if "execution_file_pins" not in cfg:
+        return {}
+    raw = cfg["execution_file_pins"]
+    if not isinstance(raw, dict):
+        raise PinError("config execution_file_pins must be an object "
+                       "{agent: {clone-relative path: git blob id}}")
+    names = ({a["name"] for a in cfg["agents"] if isinstance(a, dict) and "name" in a}
+             if "agents" in cfg and isinstance(cfg["agents"], list) else set())
+    core = cfg["core_agent_name"] if "core_agent_name" in cfg else None
+    pins = {}
+    for agent, table in raw.items():
+        if agent not in names or agent == core:
+            raise PinError(f"execution_file_pins: {agent!r} is not a business agent "
+                           f"of this config")
+        if not isinstance(table, dict):
+            raise PinError(f"execution_file_pins[{agent!r}] must be an object "
+                           f"{{path: git blob id}}")
+        seen = set()
+        for path, blob in table.items():
+            kind = execution_file_kind(path) if isinstance(path, str) else None
+            if kind not in PIN_KINDS:
+                raise PinError(f"execution_file_pins[{agent!r}]: {path!r} is not a "
+                               f"pinnable execution file (kinds {', '.join(PIN_KINDS)}; "
+                               f"hooks, settings and nested .claude/ must equal core's)")
+            key = "/".join(_norm_parts(path))
+            if key in seen:
+                raise PinError(f"execution_file_pins[{agent!r}]: {path!r} is listed twice")
+            seen.add(key)
+            if not isinstance(blob, str) or not _BLOB_ID.match(blob):
+                raise PinError(f"execution_file_pins[{agent!r}][{path!r}] must be a "
+                               f"lowercase git blob id (git hash-object <path>)")
+        pins[agent] = dict(table)
+    return pins
+
+
+def pinned_blob(pins: dict, agent: str, rel: str):
+    """The blob id pinned for `agent`'s clone-relative `rel`, or None.
+
+    `pins` comes from execution_file_pins(); paths compare case-insensitively,
+    as execution_file_kind does.
+    """
+    if agent not in pins:
+        return None
+    key = "/".join(_norm_parts(rel))
+    for path, blob in pins[agent].items():
+        if "/".join(_norm_parts(path)) == key:
+            return blob
+    return None
+
+
 def block(guard_name: str, reason: str, detail: str) -> None:
     """Print a uniform block banner to stderr and sys.exit(2).
 

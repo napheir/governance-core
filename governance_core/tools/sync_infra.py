@@ -31,11 +31,19 @@ Execution files (P-0140, contracts/execution_files.md §4):
   FAIL hook-extra          a .py file in the clone's .claude/hooks/ that core
                            does not have (a guard could import it); WARN for
                            any other extra file
-  FAIL exec-content        execution content the owner has not approved in
-                           config execution_file_allow: a definition with an
-                           execution marker, a SKILL.md, a workflow, .mcp.json,
-                           a nested .claude/, or a hook entry in a settings
-                           file other than gc's own
+  FAIL exec-content        execution content core has not pinned for the
+                           clone's agent: a definition with an execution
+                           marker, a SKILL.md, a workflow, .mcp.json, a nested
+                           .claude/, or a hook entry in a settings file other
+                           than gc's own
+  FAIL pin-mismatch        a file pinned in config execution_file_pins for
+                           the clone's agent is missing or its git blob id
+                           differs from the pin (P-0143)
+  WARN allow-retired       config still has execution_file_allow, which
+                           P-0143 retired; it is ignored
+  WARN pins-uncommitted    execution_file_pins are not committed on core's
+                           branch as they stand, so check_scope (which reads
+                           the committed config) does not see them yet
 
 Usage:
     python tools/sync_infra.py [--project-root <core clone>] [--agent X] [--json]
@@ -46,11 +54,11 @@ Exit codes: 0 = no FAIL, 1 = at least one FAIL, 2 = the check could not run.
 from __future__ import annotations
 
 import argparse
-import fnmatch
 import importlib.util
 import json
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -127,14 +135,58 @@ def load_config(core_root: Path) -> dict:
     return cfg
 
 
-def execution_file_allow(cfg: dict) -> list:
-    """Config `execution_file_allow` (optional; contracts/execution_files.md §6)."""
-    if "execution_file_allow" not in cfg:
-        return []
-    allow = cfg["execution_file_allow"]
-    if not isinstance(allow, list) or not all(isinstance(p, str) for p in allow):
-        raise CheckError("config execution_file_allow must be a list of path globs")
-    return allow
+def _committed_config(core_root: Path) -> dict | None:
+    """core's .governance/config.json as committed at HEAD, or None when it
+    is not committed (or core is not a git repo)."""
+    res = subprocess.run(["git", "-C", str(core_root), "show", "HEAD:.governance/config.json"],
+                         capture_output=True, encoding="utf-8")
+    if res.returncode != 0:
+        return None
+    try:
+        data = json.loads(res.stdout)
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def config_findings(cfg: dict, core_root: Path) -> list:
+    """Project-level findings from core's config (P-0143).
+
+    allow-retired: execution_file_allow is still set. pins-uncommitted:
+    check_scope reads pins from the committed config on the core branch, so
+    pins that are not committed there, or differ from it, do not take effect
+    in the business clones' gate and branch audit yet.
+    """
+    findings = []
+    if "execution_file_allow" in cfg:
+        findings.append(_finding("allow-retired", "WARN",
+                                 "config execution_file_allow is retired and ignored",
+                                 "remove it; core pins an approved file for one agent in "
+                                 "execution_file_pins (contracts/execution_files.md §6)"))
+    if "execution_file_pins" in cfg and cfg["execution_file_pins"]:
+        committed = _committed_config(core_root)
+        if committed is None:
+            findings.append(_finding(
+                "pins-uncommitted", "WARN",
+                ".governance/config.json is not committed on core's branch; check_scope "
+                "reads execution_file_pins from the committed config, so no pin takes effect",
+                "track and commit .governance/config.json on the core branch, then /sync-repos"))
+        elif ("execution_file_pins" not in committed
+              or committed["execution_file_pins"] != cfg["execution_file_pins"]):
+            findings.append(_finding(
+                "pins-uncommitted", "WARN",
+                "execution_file_pins in the working config differ from the committed config",
+                "commit the config on the core branch and /sync-repos before the business "
+                "agent commits the pinned file"))
+    return findings
+
+
+def execution_file_pins(cfg: dict, guard_common) -> dict:
+    """Config `execution_file_pins`, validated by _guard_common (P-0143)."""
+    try:
+        return guard_common.execution_file_pins(cfg)
+    except guard_common.PinError as exc:
+        raise CheckError(str(exc)) from None
 
 
 def load_guard_common():
@@ -252,32 +304,56 @@ def check_hooks(core_root: Path, clone: Path) -> list:
     return findings
 
 
-def _allowed(rel: str, allow: list) -> bool:
-    """True when config execution_file_allow approves clone-relative `rel`."""
-    return any(fnmatch.fnmatchcase(rel.lower(), pat.lower()) for pat in allow)
+def _exec_finding(rel: str, what: str, pinnable: bool = True) -> dict:
+    fix = ("remove it, or core pins it for this agent in config "
+           "execution_file_pins on the owner's word" if pinnable else
+           "remove it; hooks, settings and nested .claude/ must equal core's")
+    return _finding("exec-content", "FAIL", f"{rel}: {what}", fix)
 
 
-def _exec_finding(rel: str, what: str) -> dict:
-    return _finding("exec-content", "FAIL", f"{rel}: {what}",
-                    "remove it, or core adds the path to config "
-                    "execution_file_allow on the owner's word")
+def _hash_object(clone: Path, rel: str) -> str | None:
+    """git blob id of the clone's `rel` as git stores it (the clone's EOL
+    filters applied), or None when the file is missing."""
+    if not (clone / rel).is_file():
+        return None
+    res = subprocess.run(["git", "-C", str(clone), "hash-object", "--", rel],
+                         capture_output=True, encoding="utf-8")
+    if res.returncode != 0:
+        raise CheckError(f"git hash-object failed for {clone / rel}: {res.stderr.strip()}")
+    return res.stdout.strip()
 
 
-def check_exec_content(clone: Path, guard_common, allow: list, gc_hooks: set) -> list:
-    """exec-content: execution content in the clone the owner has not approved."""
+def check_pins(clone: Path, pins: dict) -> list:
+    """pin-mismatch: a pinned file is missing or differs from its pin."""
     findings = []
+    for rel, blob in sorted(pins.items()):
+        actual = _hash_object(clone, rel)
+        if actual != blob:
+            what = "is missing" if actual is None else f"has blob {actual[:12]}"
+            findings.append(_finding(
+                "pin-mismatch", "FAIL", f"{rel} {what}; core pinned {blob[:12]}",
+                "restore the pinned content, or core reviews the change and "
+                "re-pins it (git hash-object) on the owner's word"))
+    return findings
+
+
+def check_exec_content(clone: Path, guard_common, pins: dict, gc_hooks: set) -> list:
+    """exec-content: execution content in the clone that core has not pinned
+    for its agent; pinned files are checked by check_pins instead."""
+    findings = []
+    pinned = {"_": pins}
     for root, dirs, files in os.walk(clone):
         here = Path(root).relative_to(clone).as_posix()
         prefix = "" if here == "." else here + "/"
         for d in sorted(dirs):
             if d.lower() == ".claude" and prefix:
-                if not _allowed(prefix + d, allow):
-                    findings.append(_exec_finding(prefix + d, "a nested .claude/ directory"))
+                findings.append(_exec_finding(prefix + d, "a nested .claude/ directory",
+                                              pinnable=False))
         dirs[:] = sorted(d for d in dirs if d != ".git" and not (prefix and d.lower() == ".claude"))
         for name in sorted(files):
             rel = prefix + name
             kind = guard_common.execution_file_kind(rel)
-            if kind is None or _allowed(rel, allow):
+            if kind is None or guard_common.pinned_blob(pinned, "_", rel) is not None:
                 continue
             if kind in ALWAYS_REPORTED_KINDS or name.lower() == "skill.md":
                 findings.append(_exec_finding(rel, f"a {kind} file"))
@@ -288,12 +364,12 @@ def check_exec_content(clone: Path, guard_common, allow: list, gc_hooks: set) ->
                     findings.append(_exec_finding(rel, f"{kind} with " + ", ".join(markers)))
     for rel in SETTINGS_FILES:
         path = clone / rel
-        if not path.is_file() or _allowed(rel, allow):
+        if not path.is_file():
             continue
         try:
             settings = _read_json(path)
         except ValueError as exc:
-            findings.append(_exec_finding(rel, f"unreadable ({exc})"))
+            findings.append(_exec_finding(rel, f"unreadable ({exc})", pinnable=False))
             continue
         for event, entry in _hook_entries(settings if isinstance(settings, dict) else {}):
             name = _gc_hook_name(entry)
@@ -305,7 +381,8 @@ def check_exec_content(clone: Path, guard_common, allow: list, gc_hooks: set) ->
                     and not _is_local(script, clone):
                 continue  # reported as foreign-hook-ref
             findings.append(_exec_finding(rel, f"{event} hook entry other than gc's own: "
-                                               f"{json.dumps(entry, ensure_ascii=True)[:120]}"))
+                                               f"{json.dumps(entry, ensure_ascii=True)[:120]}",
+                                          pinnable=False))
     return findings
 
 
@@ -318,13 +395,14 @@ def _finding(check: str, level: str, detail: str, fix: str) -> dict:
 
 
 def check_clone(core_root: Path, clone: Path, copy_files: list,
-                guard_common=None, exec_allow: list | None = None,
+                guard_common=None, pins: dict | None = None,
                 gc_hooks: set | None = None) -> list:
     """Findings for one business clone (read-only).
 
     With `guard_common` given, also the execution-file checks (P-0140):
-    `exec_allow` is config execution_file_allow, `gc_hooks` the hook files
-    in core's hooks manifest.
+    `pins` is this agent's table from config execution_file_pins
+    ({path: blob id}, P-0143), `gc_hooks` the hook files in core's hooks
+    manifest.
     """
     if not clone.is_dir():
         return [_finding("clone-missing", "FAIL", f"expected clone at {clone}",
@@ -374,7 +452,8 @@ def check_clone(core_root: Path, clone: Path, copy_files: list,
                                      f"/sync-repos (merge), then {upgrade}"))
     if guard_common is not None:
         findings += check_hooks(core_root, clone)
-        findings += check_exec_content(clone, guard_common, exec_allow or [],
+        findings += check_pins(clone, pins or {})
+        findings += check_exec_content(clone, guard_common, pins or {},
                                        gc_hooks or set())
     return findings
 
@@ -391,23 +470,26 @@ def core_gc_hooks(core_root: Path) -> set:
 
 
 def run(core_root: Path, agent: str | None = None) -> dict:
-    """{"topology": "single"|"multi", "clones": {name: {"path", "findings"}}}."""
+    """{"topology", "config": [findings], "clones": {name: {"path", "findings"}}}."""
     cfg = load_config(core_root)
     if len(cfg["agents"]) < 2:
-        return {"topology": "single", "clones": {}}
+        return {"topology": "single", "config": [], "clones": {}}
     clones = business_clones(core_root, cfg)
     if agent is not None:
         if agent not in clones:
             raise CheckError(f"no business agent {agent!r} in config")
         clones = {agent: clones[agent]}
     copy_files = always_copy_files(core_root)
-    allow = execution_file_allow(cfg)
     guard_common = load_guard_common()
+    pins = execution_file_pins(cfg, guard_common)
     gc_hooks = core_gc_hooks(core_root)
     return {"topology": "multi",
+            "config": config_findings(cfg, core_root),
             "clones": {name: {"path": str(path),
                               "findings": check_clone(core_root, path, copy_files,
-                                                      guard_common, allow, gc_hooks)}
+                                                      guard_common,
+                                                      pins[name] if name in pins else {},
+                                                      gc_hooks)}
                        for name, path in clones.items()}}
 
 
@@ -428,14 +510,17 @@ def main(argv: list | None = None) -> int:
     except (CheckError, OSError, ValueError, KeyError) as exc:
         _out(f"[FAIL] check could not run: {exc}")
         return 2
-    fails = sum(1 for c in report["clones"].values()
-                for f in c["findings"] if f["level"] == "FAIL")
+    every = report["config"] + [f for c in report["clones"].values() for f in c["findings"]]
+    fails = sum(1 for f in every if f["level"] == "FAIL")
     if args.json:
         _out(json.dumps(report, ensure_ascii=False, indent=2))
         return 1 if fails else 0
     if report["topology"] == "single":
         _out("[N/A] single-agent topology: no business clones to check")
         return 0
+    for f in report["config"]:
+        _out(f"[{f['level']}] {f['check']}: {f['detail']}")
+        _out(f"       fix: {f['fix']}")
     for name, clone in report["clones"].items():
         _out(f"{name} ({clone['path']})")
         if not clone["findings"]:
@@ -443,8 +528,7 @@ def main(argv: list | None = None) -> int:
         for f in clone["findings"]:
             _out(f"  [{f['level']}] {f['check']}: {f['detail']}")
             _out(f"         fix: {f['fix']}")
-    warns = sum(1 for c in report["clones"].values()
-                for f in c["findings"] if f["level"] == "WARN")
+    warns = sum(1 for f in every if f["level"] == "WARN")
     _out(f"Summary: {len(report['clones'])} clone(s), {fails} FAIL, {warns} WARN")
     return 1 if fails else 0
 

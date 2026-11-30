@@ -31,7 +31,9 @@ agent's commits bring in are rejected as IMPORTED_OUT_OF_SCOPE.
 
 Execution files (P-0140, contracts/execution_files.md) never pass by the
 allow rules, in either mode: a business change to a role file, command,
-skill, hook or settings file passes only as core content.
+skill, hook or settings file passes only as core content, or (P-0143) when
+its content equals the git blob core pinned for this agent in the core
+ref's config `execution_file_pins`. Hooks and settings are never pinnable.
 
 --merge-commit runs for an automatic (conflict-free) merge commit, which
 never runs pre-commit. git writes MERGE_HEAD only after that hook, so a
@@ -150,6 +152,16 @@ def same_as_core(path: str, staged: bool, core_ref) -> bool:
     except Exception:
         # Conservative: if we can't verify, do NOT skip.
         return False
+
+
+def staged_matches_pin(path: str, pins: dict, agent: str, guard_common) -> bool:
+    """True when the STAGED blob of `path` equals the pin core committed for
+    `agent` (P-0143). A staged deletion, no pin or any git error is no match."""
+    pinned = guard_common.pinned_blob(pins, agent, path)
+    if pinned is None:
+        return False
+    staged = _git("rev-parse", f":{path}", check=False)
+    return staged is not None and staged.strip() == pinned
 
 
 def in_merge() -> bool:
@@ -353,6 +365,30 @@ def core_rules(core_ref: str, agent: str) -> tuple:
     return _allow_lines(allow_text), _deny_lines(deny_text or "")
 
 
+def core_pins(core_ref, guard_common) -> dict:
+    """Validated execution_file_pins from `core_ref`'s committed config (P-0143).
+
+    Read from the core ref, never a work tree, so a branch cannot pin for
+    itself. {} when no core ref resolves, the ref has no config, or the key
+    is absent. Raises AuditError on an unreadable config or a malformed pin.
+    """
+    if core_ref is None:
+        return {}
+    text = _git("show", f"{core_ref}:.governance/config.json", check=False)
+    if text is None:
+        return {}
+    try:
+        cfg = json.loads(text)
+    except ValueError as exc:
+        raise AuditError(f"{core_ref}:.governance/config.json is unreadable: {exc}") from None
+    if not isinstance(cfg, dict):
+        raise AuditError(f"{core_ref}:.governance/config.json is not a JSON object")
+    try:
+        return guard_common.execution_file_pins(cfg)
+    except guard_common.PinError as exc:
+        raise AuditError(f"{core_ref}: {exc}") from None
+
+
 def _core_blobs(core_ref: str, paths: list) -> dict:
     """{path: {blob ids of every version of that path in core history}}."""
     blobs: dict = {p: set() for p in paths}
@@ -387,13 +423,16 @@ def audit_branch(agent: str, ref: str, core_ref: str, other_agents: list) -> dic
     agent's allow rules (minus deny), when its tip blob is a version core
     committed, or when it is deleted and absent at the core tip. An
     execution file (P-0140) never passes by the allow rules; its violation
-    carries "kind".
+    carries "kind". It also passes when its tip blob equals the pin core
+    committed for this agent and path (P-0143).
     """
-    kind_of = _load_guard_common().execution_file_kind
+    guard_common = _load_guard_common()
+    kind_of = guard_common.execution_file_kind
     base = _git("merge-base", core_ref, ref, check=False)
     if not base:
         raise AuditError(f"no merge-base between {core_ref} and {ref}")
     base = base.strip()
+    pins = core_pins(core_ref, guard_common)
     allow, deny = core_rules(core_ref, agent)
     raw = _git("diff", "--no-renames", "--name-status", "-z", base, ref)
     tokens = [t for t in raw.split("\0") if t]
@@ -412,6 +451,9 @@ def audit_branch(agent: str, ref: str, core_ref: str, other_agents: list) -> dic
                 blob = _git("rev-parse", f"{ref}:{path}").strip()
                 if blob in history[path]:
                     continue  # a version core committed
+                if (kind_of(path) is not None
+                        and guard_common.pinned_blob(pins, agent, path) == blob):
+                    continue  # the content core pinned for this agent
         log = _git("log", "--format=%h %s", f"{base}..{ref}", "--", path)
         violations.append({
             "path": path, "status": status,
@@ -514,15 +556,23 @@ def main():
     # that resolves is the authoritative core content (P-0131).
     core_refs = load_core_refs()
     core_ref = core_refs[0] if core_refs else None
+    # P-0143: execution files core pinned per agent, from the core ref.
+    try:
+        pins = core_pins(core_ref, guard_common)
+    except AuditError as exc:
+        print(f"[FATAL] {exc}")
+        sys.exit(1)
 
     violations = []
 
     for f in files:
         f = f.replace("\\", "/")
-        # P-0140: an execution file passes only as core content.
+        # P-0140: an execution file passes only as core content, or (P-0143)
+        # staged exactly as core pinned it for this agent.
         kind = guard_common.execution_file_kind(f)
         if kind is not None:
-            if not same_as_core(f, args.staged_only, core_ref):
+            if not same_as_core(f, args.staged_only, core_ref) \
+                    and not staged_matches_pin(f, pins, args.agent, guard_common):
                 violations.append((f, f"EXECUTION_FILE({kind})"))
             continue
         # Shared governance files reach agent branches through core merges.

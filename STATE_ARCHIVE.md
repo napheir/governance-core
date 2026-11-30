@@ -5,6 +5,25 @@
 
 ---
 
+### 2026-11-30 — 发布 0.54.0（P-0140、drift 修复、P-0141）
+
+- owner 说"确认发布"。
+- 发布前检查：12 个本地提交的提交信息没有敏感措辞；diff 里没有授权码或密钥（`.governance/auth_code` 仍被 gitignore）。
+- 推送 master（f9ed710..d5d582b）。
+- GitHub Release v0.54.0 从 fc1d8ee 打 tag（master 已是 0.55.0 开发版），CI release 工作流成功。
+- 核对：`gh release list` 显示 v0.54.0 为 Latest；PyPI JSON 显示 latest=0.54.0，有 wheel 和 sdist。
+- 已通知 deva-vani core：四个 clone 升级；用户全局守卫本机已装，不要重复复制；他们的 owner 认可后把 `content-inspiration.md` 加进 `execution_file_allow`；做 P-0140 第 3 阶段三项现场检查并回报。
+- **消费者现状**（只读查看各 clone 的 config 和 installed_files.json）：三个消费者都是多 agent 项目，P-0140 都适用。
+  - deva-vani：4 个 clone，0.53.0。
+  - trade-agent：5 个 clone，4 个 0.51.0，`agent-data` 0.23.0。
+  - auto-tax-filing：2 个 clone，0.6.0。
+- P-0141 的 Current State 曾把 trade、auto-tax 写成单 agent 项目，这是错的，已在提案里更正，结论不变。
+- **待办**：
+  - trade、auto-tax 升级，由 owner 在各自的 core 会话里跑 `/upgrade`；
+  - deva-vani 现场检查回报后，P-0140 complete，P-0140、P-0141 归档（需 owner 同意）；
+  - P-0142 第 2 阶段，然后发 0.55.0。
+
+
 ### 2026-11-30 — P-0142 第 1 阶段：批准必须是 owner 的"批准 P-NNNN"（0.55.0，本地提交）
 
 - owner 说"批准 P-0142"，OQ1–OQ5 全部按默认。已通知 deva-vani core：可以把他们的 P-0078 标为 upstreamed，0.55.0 发布后再通知他们。

@@ -1145,22 +1145,35 @@ Multi-agent projects only. Contract: `contracts/execution_files.md`. An executio
 **Prevention (non-core agents).**
 - edit-write-guard and scope-guard block every write to an execution file, through Edit/Write or a parsed shell write. The allow rules cannot grant one, so a role file is changed by core.
 - The rest of `.claude/` stays writable, including flat learned skills under `.claude/skills/learned/` and `.usage.json`. So does the user data in `~/.claude/` (project memory, plans; §19).
-- `check_scope.py --staged-only` refuses a staged execution file (`EXECUTION_FILE(<kind>)`) unless it equals the core ref. The branch audit never passes one by the allow rules.
+- `check_scope.py --staged-only` refuses a staged execution file (`EXECUTION_FILE(<kind>)`) unless it equals the core ref or matches a pin for this agent (below). The branch audit never passes one by the allow rules; it passes core content and pinned content.
 
 **Detection (core, `/wrap-up` Step 5, `tools/sync_infra.py`).**
 - `hook-integrity` FAIL: a file in a clone's `.claude/hooks/` (`_gc_auth/` included) differs from core's copy, or is missing. Line endings, `__pycache__` and dotfile runtime state such as `.direction_check_ts` are ignored. Fix: `governance-core upgrade --project-root <clone>`.
 - `hook-extra`: a file in the clone's hooks folder that core does not have. A `.py` is FAIL, because a guard could import it in place of a stdlib module; anything else is WARN.
-- `exec-content` FAIL, unless the path matches config `execution_file_allow`:
+- `exec-content` FAIL, unless core pinned the file for the clone's agent:
   - an agent, command or skill `.md` whose frontmatter sets `hooks`, `mcpServers`, `permissionMode` or `allowed-tools`;
   - a command or skill body that runs shell (``!`cmd` `` or a ```` ```! ```` block);
   - any `SKILL.md`, workflow, `.mcp.json` or nested `.claude/`;
   - a hook entry in `.claude/settings.json` or `.claude/settings.local.json` other than gc's own installer form. A `"_managed"` tag does not count.
+- `pin-mismatch` FAIL: a pinned file is missing or its content differs from the pin.
+- `allow-retired` WARN: the config still has `execution_file_allow` (0.54.0), which is ignored now.
+
+**Pins: a business agent's own role file (P-0143, v0.56.0).** A business agent's role file, and any other definition it needs, lives only in its own clone. The owner approves it, and core pins it for that agent with its exact content, in the core clone's `.governance/config.json`:
 
 ```json
-"execution_file_allow": [".claude/agents/browser-researcher.md"]
+"execution_file_pins": {
+  "content": {".claude/agents/content-inspiration.md": "3f1c...e9a0"}
+}
 ```
 
-`execution_file_allow` lives in the core clone's `.governance/config.json`. It holds clone-relative paths or fnmatch globs, compared case-insensitively. Core adds an entry only on the owner's word. Prevention ignores it.
+1. Review the file with the owner. Core writes it in the business clone (core is unrestricted) or the owner does with `!`.
+2. Core takes the blob id: `git -C ../agent-content hash-object -- .claude/agents/content-inspiration.md`.
+3. Core adds the pin to its config, commits it on master and runs `/sync-repos`.
+4. The business agent commits the file. The pre-commit gate passes it because it matches the pin on the core ref.
+
+A pin approves that content for that agent only: other clones and other content still fail. Any edit needs a new review and a new pin. Hooks, settings and nested `.claude/` cannot be pinned; they must equal core's. A malformed pin stops check_scope and sync_infra.
+
+check_scope reads pins only from the config committed on the core branch. A project that gitignores `.governance/config.json` must track it first; otherwise sync_infra WARNs `pins-uncommitted` and no pin takes effect. The other way is to keep role files on the core branch as core content, where every clone carries them. sync_infra gives the same WARN while a pin change is still uncommitted.
 
 **Supply chain (hub).** `candidate.py promote --decision promoted` refuses an envelope whose `.md` payload carries any marker, whatever its kind; nothing is copied or recorded. `--decision rejected` still records. A package test asserts that no shipped agent, command or skill carries a marker.
 

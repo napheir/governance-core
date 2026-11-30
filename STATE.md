@@ -17,6 +17,30 @@ an initial copy; `rotate_state.py` ships in `tools/`).
 - 改动摘要 / 涉及文件 / 关键决策 / 测试结果
 -->
 
+### 2026-11-30 — P-0143 第 1 阶段：core 按哈希登记业务 agent 的执行文件（0.56.0，本地提交）
+
+- owner 说"批准 P-0143"，OQ1–OQ4 全部按默认。已通知 deva-vani core。
+- **`_guard_common`**：新增 `execution_file_pins` 和 `pinned_blob`。
+  - 可登记的种类只有 agent、command、skill、workflow、mcp；hooks、settings 和嵌套 `.claude/` 不能登记。
+  - 路径不区分大小写；git blob id 必须是小写十六进制。
+- **check_scope**：
+  - 提交检查和分支审计都从 core ref 已提交的 config 读登记表，业务分支无法给自己登记。
+  - 暂存或分支上的 blob 等于这个 agent 的登记值就放行。
+  - 登记表格式不对时，审计 exit 2，提交检查 exit 1。
+- **sync_infra**：
+  - 新增 `pin-mismatch` FAIL：登记过的文件不见了，或内容变了。
+  - `execution_file_allow` 停用，只报一条 `allow-retired` WARN。
+  - 另加 `pins-uncommitted` WARN：登记表还没提交到 core 的 HEAD，或和已提交的不一致。
+- **文档**：契约 `execution_files.md` 升到 1.1.0；core-manual §18 写了登记流程；版本号 0.56.0。
+- **测试**：
+  - 新增 `test_execution_file_pins.py` 29 个；`test_sync_infra_check.py` 改写并扩充到 42 个。
+  - 校准：pins 测试在 HEAD 上 23/29 失败，通过的 6 个是"不该放行"的防护测试；sync_infra 测试 21/42 失败，通过的 21 个是没改动的旧测试。
+  - 全套 858 个通过，command-guard 42/42，boundary 78/78，doctor 正常，audit 0/77，knowledge 正常，wheel 检查通过。
+- **只读回放**（在 `artifacts/` 下建临时 clone，用完已删，源仓库没有任何改动）：
+  - deva-vani：加登记前正好是他们报告的 4 个角色文件违规；加登记后三个分支全部干净。
+  - trade：回放跑不起来，原因是 trade 把 `.governance/config.json` gitignore 了（`.gitignore:27`），core ref 上没有 config，登记永远不会生效。所以加了 `pins-uncommitted` 提示，契约也写明了。
+  - trade 有两条路：把 config 纳入 git（P-0132 之后 config 里已经没有密钥），或者像它另外 7 个角色文件一样，把 `data-specialist.md` 放进 master。这要 owner 在 trade 的会话里决定。
+
 ### 2026-11-30 — 发布 0.55.0（P-0142）；起草 P-0143（角色文件登记，待批）
 
 - owner 说"确认发布"。
@@ -47,24 +71,6 @@ an initial copy; `rotate_state.py` ships in `tools/`).
   - P-0070 到 P-0077 全部被标出，都是提交后 0–1 秒就批准；
   - 另标出 P-0026、P-0041、P-0050、P-0055（58–115 秒），可能是 owner 很快回复的，交他们核对。
 - 之前有一条命令误写了 `cd` 进 deva-vani，被边界守卫拦下，什么都没执行，已改用 `git -C`。
-
-### 2026-11-30 — 发布 0.54.0（P-0140、drift 修复、P-0141）
-
-- owner 说"确认发布"。
-- 发布前检查：12 个本地提交的提交信息没有敏感措辞；diff 里没有授权码或密钥（`.governance/auth_code` 仍被 gitignore）。
-- 推送 master（f9ed710..d5d582b）。
-- GitHub Release v0.54.0 从 fc1d8ee 打 tag（master 已是 0.55.0 开发版），CI release 工作流成功。
-- 核对：`gh release list` 显示 v0.54.0 为 Latest；PyPI JSON 显示 latest=0.54.0，有 wheel 和 sdist。
-- 已通知 deva-vani core：四个 clone 升级；用户全局守卫本机已装，不要重复复制；他们的 owner 认可后把 `content-inspiration.md` 加进 `execution_file_allow`；做 P-0140 第 3 阶段三项现场检查并回报。
-- **消费者现状**（只读查看各 clone 的 config 和 installed_files.json）：三个消费者都是多 agent 项目，P-0140 都适用。
-  - deva-vani：4 个 clone，0.53.0。
-  - trade-agent：5 个 clone，4 个 0.51.0，`agent-data` 0.23.0。
-  - auto-tax-filing：2 个 clone，0.6.0。
-- P-0141 的 Current State 曾把 trade、auto-tax 写成单 agent 项目，这是错的，已在提案里更正，结论不变。
-- **待办**：
-  - trade、auto-tax 升级，由 owner 在各自的 core 会话里跑 `/upgrade`；
-  - deva-vani 现场检查回报后，P-0140 complete，P-0140、P-0141 归档（需 owner 同意）；
-  - P-0142 第 2 阶段，然后发 0.55.0。
 
 ### 2026-11-25 — P-0141 第 1 阶段：用户级 `~/.claude/` 只放行用户数据（并入 0.54.0，本地提交）
 
