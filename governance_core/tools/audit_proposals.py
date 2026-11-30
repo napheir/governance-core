@@ -62,6 +62,12 @@ Validates:
             declaration (token warning first + labelled items + a Workflow
             consent criterion; shares the approve BLOCK predicate) -- WARN only
             (P-0134)
+  Check 23: approvals on/after the P-0142 cutover: (a) every in-flight or
+            archived `pending → approved` State Log line quotes the owner's
+            id-bound signal (config proposal_approval_signals; shares the
+            approve BLOCK predicate); (b) multi-agent only, a journal
+            pending->approved less than SAME_TURN_APPROVAL_SEC after the same
+            file's draft->pending -- WARN only (P-0142)
 
 Schema: contracts/proposal_frontmatter_schema.md v1.7.0
 
@@ -128,6 +134,15 @@ APPROVAL_CRITERIA_CUTOVER = "2026-07-08"
 
 # Check 16 (P-0119): the execution-class calibrated-gate grammar is new too.
 GATE_CALIBRATION_CUTOVER = "2026-07-08"
+
+# Check 23 (P-0142): the approval-signal gate landed on this date; earlier
+# approvals predate it and are grandfathered.
+APPROVAL_SIGNAL_CUTOVER = "2026-11-30"
+# A journal pending->approved this soon after the same file's draft->pending
+# was very likely written in the turn that submitted it.
+SAME_TURN_APPROVAL_SEC = 120
+_APPROVE_LOG_RE = re.compile(r"^- (\d{4}-\d{2}-\d{2}): pending (?:→|->) approved(.*)$")
+_JOURNAL_TS_FMT = "%Y-%m-%dT%H:%M:%SZ"
 
 _FRONTMATTER_OPEN = re.compile(r"\A---\s*\n")
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -756,6 +771,77 @@ def _ledger_ids(repo_root: Path) -> set:
         return set()
 
 
+def _check_approval_signals(regions: dict, repo_root: Path) -> list:
+    """Check 23 (P-0142): WARN-only -- approvals on/after APPROVAL_SIGNAL_CUTOVER.
+
+    (a) Every in-flight or archived `pending → approved` State Log line must
+        quote the owner's id-bound signal for that proposal, with the same
+        `approval_signal_present` predicate as the approve BLOCK and the
+        templates of config `proposal_approval_signals`.
+    (b) Multi-agent only (the shared_state journal is a no-op with one
+        agent): a journal `transition pending->approved` less than
+        SAME_TURN_APPROVAL_SEC after the same file's `transition
+        draft->pending` is a likely same-turn approval.
+    Earlier approvals are grandfathered. Fails open (no WARN) if the
+    predicate can't be imported -- an advisory check, never a hard gate.
+    """
+    warnings = []
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from proposal_lib import (approval_signal_present, approval_signals,
+                                  parse_proposal)
+        from governance_core.config import load_config
+    except Exception:
+        return warnings  # predicate unavailable -> fail open (WARN-only check)
+    try:
+        templates = approval_signals(load_config(repo_root).raw)
+    except (ValueError, FileNotFoundError) as exc:
+        templates = None
+        warnings.append(f"Check 23 WARN: approvals cannot be checked -- {exc}")
+    for path in (regions["in-flight"] + regions["archive"]) if templates else []:
+        try:
+            fm, body = parse_proposal(path)
+        except Exception:
+            continue
+        pid = _fm_str(fm, "id")
+        for line in body.split("\n"):
+            m = _APPROVE_LOG_RE.match(line.strip())
+            if not m or m.group(1) < APPROVAL_SIGNAL_CUTOVER:
+                continue
+            if not approval_signal_present(m.group(2), pid, templates):
+                warnings.append(
+                    f"Check 23 WARN: {path.name} approved on {m.group(1)} without "
+                    f"the owner's signal for {pid} in the State Log note "
+                    f"(config proposal_approval_signals) -- confirm the owner "
+                    f"approved it (P-0142)")
+    try:
+        from governance_core import ownership
+        records = ownership.journal_records(ownership.shared_root(repo_root),
+                                            rotated=True)
+    except Exception:
+        records = []  # no journal or no topology -> nothing to time
+    submitted: dict = {}
+    for rec in records:
+        if not all(k in rec for k in ("ts", "op", "path")):
+            continue
+        try:
+            when = _dt.datetime.strptime(rec["ts"], _JOURNAL_TS_FMT)
+        except (TypeError, ValueError):
+            continue
+        if rec["op"] == "transition draft->pending":
+            submitted[rec["path"]] = when
+        elif (rec["op"] == "transition pending->approved"
+              and rec["path"] in submitted
+              and rec["ts"][:10] >= APPROVAL_SIGNAL_CUTOVER):
+            gap = (when - submitted[rec["path"]]).total_seconds()
+            if gap < SAME_TURN_APPROVAL_SEC:
+                warnings.append(
+                    f"Check 23 WARN: {rec['path']} approved {int(gap)} s after "
+                    f"submit -- likely in the same turn; confirm the owner "
+                    f"approved it in a later message (P-0142)")
+    return warnings
+
+
 def _check_related_ids(regions: dict, repo_root: Path) -> list:
     """Check 18 (P-0128 Phase A): `related` proposal ids must resolve.
 
@@ -1093,6 +1179,9 @@ def main() -> int:
     # Check 22: orchestrated proposals' Workflow Execution declaration (WARN
     # only, P-0134) — shares the approve BLOCK predicate.
     warnings += _check_workflow_declaration(regions["in-flight"])
+    # Check 23: approvals quote the owner's id-bound signal; same-turn
+    # approvals from the journal (WARN only, P-0142).
+    warnings += _check_approval_signals(regions, repo_root)
     # Check 19/20: sender-anchored open-handoff standing debt (WARN) +
     # missing-handoff_to backstop (WARN).
     _prop_index = _build_proposal_index(regions)

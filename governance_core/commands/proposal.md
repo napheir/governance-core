@@ -163,7 +163,7 @@ Agent 收到 scaffold 路径后，**填充各段内容**（直接 Edit 文件 bo
 - 不能在创建或提交该提案的同一个 turn 里批准。
 - 一句只批一个提案：一次批两个，就写两句（"批准 P-0141 批准 P-0142"）。
 
-调 `python tools/proposal_lib.py transition --id P-NNNN --to approved --note "<owner 原话>"`。`--note` 必须逐字引用 owner 的消息；lib 检查其中有没有本提案编号的批准句，没有就拒绝（approval-signal gate，**不设豁免**）。config 缺这一项时同样拒绝，并给出要加的那一行；值由 owner 定。lib 只能读 agent 写的 note：它是提醒和记录，不是证据，确认那句话出自 owner 仍是 agent 的责任。
+调 `python tools/proposal_lib.py transition --id P-NNNN --to approved --note "<owner 原话>"`。`--note` 必须逐字引用 owner 的消息；lib 检查其中有没有本提案编号的批准句，没有就拒绝（approval-signal gate，**不设豁免**）。config 缺这一项时同样拒绝，并给出要加的那一行；值由 owner 定。lib 只能读 agent 写的 note：它是提醒和记录，不是证据，确认那句话出自 owner 仍是 agent 的责任。事后 `audit_proposals.py` Check 23（WARN）会再查一遍：State Log 里的批准行有没有批准句；多 agent 项目还会从 shared_state 日志里找出提交后 120 秒内就批准的提案。
 
 owner 的消息里除了批准句还有"按你的建议"之类的话时，`--note` 里要写明交给 agent 定的默认值（即决策卡上"替你选的默认"那一行），日后能查到 owner 实际同意了什么（P-0139）。approve 时同样会检查决策卡，只 WARN。
 

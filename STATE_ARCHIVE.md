@@ -5,6 +5,25 @@
 
 ---
 
+### 2026-11-30 — P-0141 第 2 阶段：安装与现场检查通过；起草 P-0142（待批）
+
+- **P-0141 第 2 阶段**：owner 用 `!` 把新守卫复制到 `~/.claude/hooks/`。
+  - `cmp` 结果：装好的副本与包源码一致；`derive_session_boundary.py` 本来就一致，不用复制。
+  - 现场检查（走装好的用户全局副本），三项都符合预期：
+    - 写 `~/.claude/agents/p0141-probe.md` 被拦为 SESSION CRITICAL，原因是 P-0141 那句，文件没有生成；
+    - 写记忆放行（顺带更新了记忆 `session-boundary-guard-enforced-from-user-global`：从现在起 agent 不能写这个副本，安装由 owner 用 `! cp`）；
+    - `rm -f ~/.claude/cache/repo_health_alarm.json` 放行。
+  - P-0141 已按 baafd42 标为 implemented。提案留在 shared_state，等 0.54.0 发布后再归档。
+- **P-0142**（待批，在 shared_state）：deva-vani core 转来他们 owner 的请求（他们的 P-0078）：只有 owner 写出"批准 P-NNNN"（编号对得上）才算批准提案。
+  - 提案内容：skill 只认这一种说法；lib 在 approve 时检查 `--note`，不设豁免；说法在 `.governance/config.json` 的 `proposal_approval_signals` 里配置；审计事后检查。
+  - 默认以 0.55.0 单独发布。
+  - 转达不算批准，等 owner 在本会话里批。
+  - OQ2 新线索：别的会话发来的消息也会触发 UserPromptSubmit hook（会话记录里标为 `turnOrigin: peer`）。所以以后如果用 hook 记录 owner 原话，必须排除这类消息。已记入 P-0142。
+- **待办**：
+  - 发布 0.54.0（P-0140、drift 修复、P-0141），需要 owner 确认，发布时推送本地提交；
+  - P-0142 审批。
+
+
 ### 2026-11-20 — P-0140 第 2 阶段：检测与候选检查（0.54.0，本地提交，未发布）
 
 - **sync_infra**（core 的 `/wrap-up` 第 5 步运行）新增三项检查：

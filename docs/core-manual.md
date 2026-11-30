@@ -1206,3 +1206,9 @@ Contract: `contracts/proposal_gate_schema.md` §4 (1.3.0). A proposal is approve
 - One sentence approves one proposal; to approve two, write it twice.
 
 **What the lib does.** `transition --to approved` refuses unless `--note` quotes the sentence for this id. It also refuses while the config key is missing, showing the line to add. There is no exemption flag. The lib can only read the agent-written note, so `/proposal` still requires the agent to quote the owner verbatim, from the owner's own message in the current turn, and never in the turn that created or submitted the proposal.
+
+**After the fact.** `python tools/audit_proposals.py` Check 23 (WARN) re-checks approvals from 2026-11-30 on:
+- every `pending → approved` State Log line, in flight or archived, must carry the sentence for that proposal's id;
+- in multi-agent projects, the shared_state journal shows when each transition was written. An approval less than 120 s after its submit is flagged as probably made in the same turn. Single-agent projects have no journal, so this part is silent there.
+
+A WARN means the owner should confirm the approval; the audit changes nothing.

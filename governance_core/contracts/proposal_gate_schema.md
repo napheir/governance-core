@@ -7,7 +7,7 @@
 + Workflow Execution declarations), `tools/proposal_lib.py`
 (`approval_criteria_adequacy`, `gate_calibration_adequacy`,
 `workflow_declaration_adequacy`, `approval_signal_present`, `run`),
-`tools/audit_proposals.py` (Checks 15, 16, 22), `.claude/commands/proposal.md`
+`tools/audit_proposals.py` (Checks 15, 16, 22, 23), `.claude/commands/proposal.md`
 (skill), `governance-core doctor` (approval-signal config WARN).
 
 Defines the small, runner-agnostic grammar that makes a proposal's acceptance
@@ -136,6 +136,15 @@ approved only on the owner's own id-bound sentence.
     or cross-session relays do not count;
   - never approve in the turn that created or submitted the proposal;
   - quote the owner verbatim in `--note`.
+- **Audit Check 23 (WARN).** Approvals on or after 2026-11-30, the date the gate
+  landed, are re-checked; earlier ones are grandfathered.
+  - (a) Every in-flight or archived `pending → approved` State Log line must
+    satisfy `approval_signal_present` for that proposal's id. A missing config
+    key gives one WARN saying approvals cannot be checked.
+  - (b) Multi-agent projects only, because the shared_state journal is a no-op
+    with one agent: a journal `transition pending->approved` less than 120 s
+    after the same file's `transition draft->pending` is flagged as a likely
+    same-turn approval.
 
 ## 5. Workflow Execution declaration (opt-in — `orchestration: workflow`)
 
@@ -204,7 +213,8 @@ whether the scale or cost is right. That stays the approver's call.
 
 - **1.3.0** (2026-11-30, P-0142): §4 owner approval signal, a BLOCK on approve
   with no exemption (`approval_signal_present`, config
-  `proposal_approval_signals`, doctor WARN when the key is missing).
+  `proposal_approval_signals`, doctor WARN when the key is missing); audit
+  Check 23.
 - **1.2.0** (2026-11-17, P-0139): §4 owner decision card WARN on submit and
   approve (`decision_card_adequacy`, `--allow-no-card`); the scaffold opens
   with `## Decision Card`.

@@ -17,6 +17,20 @@ an initial copy; `rotate_state.py` ships in `tools/`).
 - 改动摘要 / 涉及文件 / 关键决策 / 测试结果
 -->
 
+### 2026-11-30 — P-0142 第 2 阶段：审计 Check 23（0.55.0，本地提交）
+
+- owner："等 0.55.0 一起升，继续做第 2 阶段"。trade、auto-tax 不升 0.54.0，等 0.55.0 一次升完。
+- **Check 23**（只报 WARN）：从 2026-11-30 起的批准（更早的不追查）。
+  - (a) 在途和已归档提案 State Log 里的 `pending → approved` 行，要带本提案编号的批准句；用的是和 approve 门同一个判定函数。config 缺这一项时只报一条 WARN。
+  - (b) 只在多 agent 项目里查：从 shared_state 日志里找出提交后 120 秒内就批准的提案。
+- **测试**：新增 14 个。在 HEAD 上测试文件收集阶段就失败。另做了一个对照（HEAD 加上常量和一个什么都不报的空检查）：7 个该报 WARN 的测试失败，7 个检查不误报的测试通过。
+  - 全套 817 个通过，command-guard 42/42，boundary 78/78，doctor 正常，hub audit 0/76 无 WARN，knowledge 正常，wheel 检查通过。
+- **文档**：契约 §4 补 Check 23（仍是 1.3.0，还没发布）；core-manual §20；`/proposal` 加一句。
+- **只读回放 deva-vani 的真实日志**（临时放宽截止日期；他们的工作区前后无改动）：
+  - P-0070 到 P-0077 全部被标出，都是提交后 0–1 秒就批准；
+  - 另标出 P-0026、P-0041、P-0050、P-0055（58–115 秒），可能是 owner 很快回复的，交他们核对。
+- 之前有一条命令误写了 `cd` 进 deva-vani，被边界守卫拦下，什么都没执行，已改用 `git -C`。
+
 ### 2026-11-30 — 发布 0.54.0（P-0140、drift 修复、P-0141）
 
 - owner 说"确认发布"。
@@ -51,24 +65,6 @@ an initial copy; `rotate_state.py` ships in `tools/`).
   - 全套 803 个通过，command-guard 42/42，boundary 78/78，doctor 正常，audit 0/76，knowledge 正常，wheel 检查通过。
 - **现场检查**：用 CLI approve P-0107，note 写"按你的建议做"和"批准 P-0142"（编号不对），都被拒（exit 1），P-0107 仍是 pending。批准通过的情况没有在 hub 上实跑（那需要 agent 自己写批准句），由单元测试覆盖，第 3 阶段在 deva-vani 实跑。
 - **发布注意**：master 已经是 0.55.0。0.54.0 要从 fc1d8ee 打 tag 发布（CI 构建的是 tag 指向的提交）。
-
-### 2026-11-30 — P-0141 第 2 阶段：安装与现场检查通过；起草 P-0142（待批）
-
-- **P-0141 第 2 阶段**：owner 用 `!` 把新守卫复制到 `~/.claude/hooks/`。
-  - `cmp` 结果：装好的副本与包源码一致；`derive_session_boundary.py` 本来就一致，不用复制。
-  - 现场检查（走装好的用户全局副本），三项都符合预期：
-    - 写 `~/.claude/agents/p0141-probe.md` 被拦为 SESSION CRITICAL，原因是 P-0141 那句，文件没有生成；
-    - 写记忆放行（顺带更新了记忆 `session-boundary-guard-enforced-from-user-global`：从现在起 agent 不能写这个副本，安装由 owner 用 `! cp`）；
-    - `rm -f ~/.claude/cache/repo_health_alarm.json` 放行。
-  - P-0141 已按 baafd42 标为 implemented。提案留在 shared_state，等 0.54.0 发布后再归档。
-- **P-0142**（待批，在 shared_state）：deva-vani core 转来他们 owner 的请求（他们的 P-0078）：只有 owner 写出"批准 P-NNNN"（编号对得上）才算批准提案。
-  - 提案内容：skill 只认这一种说法；lib 在 approve 时检查 `--note`，不设豁免；说法在 `.governance/config.json` 的 `proposal_approval_signals` 里配置；审计事后检查。
-  - 默认以 0.55.0 单独发布。
-  - 转达不算批准，等 owner 在本会话里批。
-  - OQ2 新线索：别的会话发来的消息也会触发 UserPromptSubmit hook（会话记录里标为 `turnOrigin: peer`）。所以以后如果用 hook 记录 owner 原话，必须排除这类消息。已记入 P-0142。
-- **待办**：
-  - 发布 0.54.0（P-0140、drift 修复、P-0141），需要 owner 确认，发布时推送本地提交；
-  - P-0142 审批。
 
 ### 2026-11-25 — P-0141 第 1 阶段：用户级 `~/.claude/` 只放行用户数据（并入 0.54.0，本地提交）
 
