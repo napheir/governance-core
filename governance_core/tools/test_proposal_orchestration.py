@@ -65,6 +65,7 @@ def seams(monkeypatch: pytest.MonkeyPatch):
                         lambda: holder["path"].parent / ".proposal.lock")
     monkeypatch.setattr(pl, "_lock_timeout", lambda: 5)
     monkeypatch.setattr(pl, "_write_snapshot", lambda *a, **k: None)
+    monkeypatch.setattr(pl, "_approval_signals", lambda: ["批准 {id}"])
     return holder
 
 
@@ -154,19 +155,19 @@ def test_default_scaffold_has_hint_but_no_section() -> None:
 def test_approve_blocks_incomplete_declaration(tmp_path: Path, seams: dict) -> None:
     seams["path"] = _file(tmp_path, _body(criteria=GENERIC))
     with pytest.raises(ValueError, match="workflow-declaration gate"):
-        pl.transition_proposal("P-9100", "approved", note="owner: ok")
+        pl.transition_proposal("P-9100", "approved", note="owner: 批准 P-9100")
 
 
 def test_approve_allows_complete_declaration(tmp_path: Path, seams: dict) -> None:
     seams["path"] = _file(tmp_path, _body())
-    _, prev, new = pl.transition_proposal("P-9100", "approved", note="owner: ok")
+    _, prev, new = pl.transition_proposal("P-9100", "approved", note="owner: 批准 P-9100")
     assert (prev, new) == ("pending", "approved")
 
 
 def test_non_orchestrated_proposal_not_gated(tmp_path: Path, seams: dict) -> None:
     seams["path"] = _file(tmp_path, _body(declaration="plain\n", criteria=GENERIC),
                           extra_fm="")
-    _, _, new = pl.transition_proposal("P-9100", "approved", note="owner: ok")
+    _, _, new = pl.transition_proposal("P-9100", "approved", note="owner: 批准 P-9100")
     assert new == "approved"
 
 

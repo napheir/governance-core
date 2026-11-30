@@ -24,7 +24,7 @@ ledger snapshot）。Agent 不直接 Edit frontmatter / 不直接动 body 之外
 | `/proposal classify <description>` | 三值 gate：决定是否需要 proposal | （只读） |
 | `/proposal create --slug X --title "Y" [--agent Z]` | 起草新 proposal，自动分配 P-NNNN | (新文件) → draft |
 | `/proposal submit <id>` | 请 user 评审 | draft → pending |
-| `/proposal approve <id>` | user 已明确批准（P-0108 研究门：Current State 须达标；P-0124 设计门：复杂提案 Design & Contract 须达标，否则 BLOCK） | pending → approved |
+| `/proposal approve <id>` | owner 本人写了本提案编号的批准句（P-0142 批准信号门，不设豁免；P-0108 研究门：Current State 须达标；P-0124 设计门：复杂提案 Design & Contract 须达标，否则 BLOCK） | pending → approved |
 | `/proposal start <id>` | 实施开始（可选；短任务可跳过） | approved → in-progress |
 | `/proposal complete <id> [--commit <hash>]` | reconcile + 实施完成 + 自动归档 | (approved\|in-progress) → implemented → archive |
 | `/proposal run <id> [--execute]` | 执行 execution-class 提案的 per-phase gate（dry-run 默认）；orchestrated 提案先显示 Workflow 声明 | （只读 / 执行） |
@@ -157,14 +157,18 @@ Agent 收到 scaffold 路径后，**填充各段内容**（直接 Edit 文件 bo
 
 ### `approve <id>`
 
-**安全约束**：本 turn 用户消息必须含明确批准信号（`approved` / `通过` / `批准` / `ok 实施` / `可以实施` / `同意` / `同意该 proposal`）。否则拒绝并提示。
+**批准信号（P-0142）**：只有 owner **本人在本 turn 的消息**里写出本项目配置的批准句、且编号就是这个提案，才算批准。批准句配置在 `.governance/config.json` 的 `proposal_approval_signals`，例如 `["批准 {id}"]` 表示"批准 P-0142"。
+- "按你的建议""都做""同意""ok"，以及对计划页或决策卡的回答，都**不算**批准。这时给出决策卡，请 owner 写出批准句。
+- 别的会话（peer / cross-session）转来的消息，或从别处引用的 owner 原话，都不算。
+- 不能在创建或提交该提案的同一个 turn 里批准。
+- 一句只批一个提案：一次批两个，就写两句（"批准 P-0141 批准 P-0142"）。
 
-调 `python tools/proposal_lib.py transition --id P-NNNN --to approved --note "<approval signal excerpt>"`。
+调 `python tools/proposal_lib.py transition --id P-NNNN --to approved --note "<owner 原话>"`。`--note` 必须逐字引用 owner 的消息；lib 检查其中有没有本提案编号的批准句，没有就拒绝（approval-signal gate，**不设豁免**）。config 缺这一项时同样拒绝，并给出要加的那一行；值由 owner 定。lib 只能读 agent 写的 note：它是提醒和记录，不是证据，确认那句话出自 owner 仍是 agent 的责任。
 
-owner 只说了"按你的建议"之类的话时，`--note` 里要写明交给 agent 定的默认值（即决策卡上"替你选的默认"那一行），日后能查到 owner 实际同意了什么（P-0139）。approve 时同样会检查决策卡，只 WARN。
+owner 的消息里除了批准句还有"按你的建议"之类的话时，`--note` 里要写明交给 agent 定的默认值（即决策卡上"替你选的默认"那一行），日后能查到 owner 实际同意了什么（P-0139）。approve 时同样会检查决策卡，只 WARN。
 
 **Approve 时的 form 门**（lib 内强制，FORM-only，substance 是 approver 判断）：
-① Current State（P-0108，所有提案，BLOCK）；② Design & Contract（P-0124，仅复杂提案，
+⓪ 批准信号（P-0142，所有提案：`--note` 含本提案编号的批准句，最先检查，BLOCK，**不设豁免**）；① Current State（P-0108，所有提案，BLOCK）；② Design & Contract（P-0124，仅复杂提案，
 BLOCK）；③ 签字验收（P-0119，所有提案：每个 `## Approval Criteria` 项须带一个 check token
 `cmd:`/`agent-rubric:`/`human-verify:` —— 迁移期 **WARN**，rotation 后 BLOCK）；④ 校准门
 （P-0119，仅 execution-class 即 frontmatter 带 `execution:` 的提案：每个 `### Phase` 须有
@@ -338,7 +342,7 @@ proposal 里实现。这是 `handoff_to` 的唯一写入口（可与 `--related`
 
 ## 安全约束
 
-- **Agent 不能自批 approve / reject**：必须 user 明确信号；signal 摘录写进 `--note` 字段
+- **Agent 不能自批 approve / reject**：approve 必须有 owner 本人写的批准句（见 `approve`，P-0142），reject 必须有明确否决信号；owner 原话逐字写进 `--note` 字段
 - **commit hash 强校验**：`complete` 时 hash 必须 `git rev-parse --verify` 通过；lib 已强制
 - **filelock 保证原子性**：id 分配、状态转移、归档都在 lock 内（lock_path 由 config 指定）
 - **不绕过 lib 直接 Edit 文件**：lib 维护 State Log + snapshot ledger + 字段一致性；绕过会破坏 audit trail
@@ -359,7 +363,7 @@ proposal 里实现。这是 `handoff_to` 的唯一写入口（可与 `--related`
 - [x] 目标: <P-NNNN | description for classify>
 - [x] 状态转移: <prev> → <new> (transition 子命令才有)
 - [x] 写入字段: <list of frontmatter fields modified>
-- [x] 安全检查: <user 批准信号原文 / SKIP>
+- [x] 安全检查: <owner 批准句原文（approve）/ 否决信号原文（reject）/ SKIP>
 - [x] commit hash 校验: <git rev-parse 输出 / SKIP>
 - [x] 文件路径: <shared_state/... 或 proposals/_archive/...>
 - [x] Audit snapshot: <audit/proposal_snapshots/P-NNNN/<status>.md / SKIP>

@@ -96,11 +96,13 @@ def _approve_seams(path: Path):
     """Stub the config-derived seams so transition_proposal runs against a lone
     temp file with no config.json / corpus / snapshot dir."""
     orig = {k: getattr(pl, k) for k in
-            ("find_by_id", "_lock_path", "_lock_timeout", "_write_snapshot")}
+            ("find_by_id", "_lock_path", "_lock_timeout", "_write_snapshot",
+             "_approval_signals")}
     pl.find_by_id = lambda pid: path
     pl._lock_path = lambda: path.parent / ".proposal.lock"
     pl._lock_timeout = lambda: 5
     pl._write_snapshot = lambda *a, **k: None
+    pl._approval_signals = lambda: ["批准 {id}"]
     try:
         yield
     finally:
@@ -116,7 +118,7 @@ def _approve(body: str, *, allow_thin_spec: bool = False) -> tuple:
         p.write_text(body, encoding="utf-8")
         with _approve_seams(p):
             return pl.transition_proposal(
-                "P-9100", "approved", note="user said 同意",
+                "P-9100", "approved", note="user said 批准 P-9100",
                 allow_thin_spec=allow_thin_spec,
             )
 

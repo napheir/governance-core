@@ -165,7 +165,13 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "agent_md_path": "constitution/agent.md",
         "claude_md_mirror": "CLAUDE.md",
     },
+    # P-0142: the owner's id-bound approval sentence; a visible seed the owner
+    # edits (contracts/proposal_gate_schema.md section 4). Upgrade never adds
+    # it to an existing config.
+    "proposal_approval_signals": ["approve {id}"],
 }
+
+APPROVAL_SIGNALS_KEY = "proposal_approval_signals"
 
 
 def _load_or_init_config(
@@ -1706,6 +1712,15 @@ def doctor(project_root: Path) -> int:
                        "-- the generic clauses never reach CLAUDE.md; add a "
                        "summary + pointer per clause via /iterate-constitution",
                        CLAUSES_REL)
+    # P-0142: /proposal approve refuses until the owner picks the approval
+    # sentence; there is no code default.
+    signals = cfg[APPROVAL_SIGNALS_KEY] if APPROVAL_SIGNALS_KEY in cfg else None
+    if not (isinstance(signals, list) and signals
+            and all(isinstance(s, str) and s.count("{id}") == 1 for s in signals)):
+        logger.warning("[doctor] config has no valid %s; /proposal approve "
+                       "will refuse until the owner sets it, e.g. "
+                       "\"%s\": [\"approve {id}\"] (P-0142)",
+                       APPROVAL_SIGNALS_KEY, APPROVAL_SIGNALS_KEY)
     # P-0129 F9: commit-time scope gate + allow lists.
     empty_scopes = [a["name"] for a in cfg["agents"]
                     if a["name"] != cfg["core_agent_name"]

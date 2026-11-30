@@ -1184,3 +1184,25 @@ cmp governance_core/tools/session-boundary-guard.py ~/.claude/hooks/session-boun
 ```
 
 In a consumer project the source is `tools/session-boundary-guard.py`. `derive_session_boundary.py` sits next to it in `~/.claude/hooks/` and is copied the same way when it changes.
+
+## 20. Owner approval signal (P-0142, v0.55.0)
+
+Contract: `contracts/proposal_gate_schema.md` §4 (1.3.0). A proposal is approved only when the owner's own message contains the project's approval sentence with that proposal's id, for example "批准 P-0142". Other replies don't count: "按你的建议", "同意", "ok", an answer to a decision card, or a message relayed from another session.
+
+**Config.** The sentence lives in `.governance/config.json`:
+
+```json
+"proposal_approval_signals": ["批准 {id}"]
+```
+
+- Each item contains `{id}` once plus other text. Several items are allowed, for example `["批准 {id}", "approve {id}"]`.
+- The owner picks the value. New installs are seeded with `["approve {id}"]`. `governance-core upgrade` never adds the key to an existing config, and `governance-core doctor` prints a WARN while it is missing.
+- This hub uses `["批准 {id}"]`.
+
+**Matching.**
+- Whitespace is optional: "批准P-0142" counts.
+- The id must match exactly: "批准 P-01420" does not count for P-0142.
+- A word character right before the sentence voids it: "不批准 P-0142" and "我批准 P-0142" do not count. Write the sentence on its own.
+- One sentence approves one proposal; to approve two, write it twice.
+
+**What the lib does.** `transition --to approved` refuses unless `--note` quotes the sentence for this id. It also refuses while the config key is missing, showing the line to add. There is no exemption flag. The lib can only read the agent-written note, so `/proposal` still requires the agent to quote the owner verbatim, from the owner's own message in the current turn, and never in the turn that created or submitted the proposal.

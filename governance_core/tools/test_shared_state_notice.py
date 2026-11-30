@@ -234,7 +234,8 @@ def test_proposal_lib_journals_its_writes(tmp_path: Path, monkeypatch: pytest.Mo
     monkeypatch.setattr(pl, "_lock_path", lambda: tmp_path / ".lock")
     monkeypatch.setattr(pl, "_lock_timeout", lambda: 5)
     monkeypatch.setattr(pl, "_write_snapshot", lambda *a, **k: None)
-    pl.transition_proposal("P-9400", "approved", note="core")
+    monkeypatch.setattr(pl, "_approval_signals", lambda: ["批准 {id}"])
+    pl.transition_proposal("P-9400", "approved", note="owner: 批准 P-9400")
     pl.link_proposal("P-9400", ["notes/x.md"])
     assert calls == [("transition pending->approved", "proposals/content/p.md", False, False),
                      ("link", "proposals/content/p.md", False, False)]

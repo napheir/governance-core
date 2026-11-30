@@ -95,6 +95,12 @@ def _id_ledger_path() -> Path:
     return _resolve(_config()["id_ledger_path"])
 
 
+def _approval_signals() -> list[str]:
+    """This project's approval-signal templates (config, P-0142)."""
+    from governance_core.config import load_config
+    return approval_signals(load_config(REPO_ROOT).raw)
+
+
 # ---------------------------------------------------------------------------
 # Agent detection
 # ---------------------------------------------------------------------------
@@ -1066,6 +1072,70 @@ def decision_card_adequacy(body: str) -> tuple[bool, str]:
     return True, "ok"
 
 
+# P-0142: the owner's approval signal. Approve needs the owner's own words,
+# quoted in --note, matching one of the project's configured templates for
+# THIS proposal's id (config `proposal_approval_signals`, e.g. "批准 {id}").
+# The lib reads only the agent-written note: a reminder plus a record, not
+# proof. One predicate for the approve gate and the audit.
+APPROVAL_SIGNALS_KEY = "proposal_approval_signals"
+_SIGNAL_ID_SLOT = "{id}"
+_SIGNAL_EXAMPLE = f'"{APPROVAL_SIGNALS_KEY}": ["approve {{id}}"]'
+
+
+def approval_signals(cfg: dict) -> list[str]:
+    """Return the validated `proposal_approval_signals` templates of `cfg`.
+
+    Each template contains `{id}` exactly once plus other non-space text.
+    Raises ValueError when the key is missing or malformed: there is no code
+    default (Art.4), the owner picks the sentence (P-0142).
+    """
+    if APPROVAL_SIGNALS_KEY not in cfg:
+        raise ValueError(
+            f".governance/config.json has no {APPROVAL_SIGNALS_KEY}; the owner "
+            f"picks the approval sentence, e.g. {_SIGNAL_EXAMPLE} (P-0142)")
+    templates = cfg[APPROVAL_SIGNALS_KEY]
+    if not isinstance(templates, list) or not templates:
+        raise ValueError(f"config {APPROVAL_SIGNALS_KEY} must be a non-empty "
+                         f"list, e.g. {_SIGNAL_EXAMPLE}")
+    for template in templates:
+        if (not isinstance(template, str)
+                or template.count(_SIGNAL_ID_SLOT) != 1
+                or not template.replace(_SIGNAL_ID_SLOT, "").strip()):
+            raise ValueError(
+                f"config {APPROVAL_SIGNALS_KEY} item {template!r} must contain "
+                f"{_SIGNAL_ID_SLOT} once plus other text, e.g. {_SIGNAL_EXAMPLE}")
+    return list(templates)
+
+
+def _signal_literal(text: str) -> str:
+    """Regex for template text: literal, any whitespace run optional."""
+    return "".join(r"\s*" if part.isspace() else re.escape(part)
+                   for part in re.split(r"(\s+)", text) if part)
+
+
+def _signal_regex(template: str, proposal_id: str) -> re.Pattern:
+    """Compile one template for `proposal_id`.
+
+    The id must match exactly and not run on into more digits; no word
+    character may come right before the match, so "不批准 P-0001" and
+    "disapprove P-0001" do not count. Case-insensitive.
+    """
+    before, after = template.strip().split(_SIGNAL_ID_SLOT)
+    pattern = (r"(?<!\w)" + _signal_literal(before) + re.escape(proposal_id)
+               + r"(?!\d)" + _signal_literal(after))
+    return re.compile(pattern, re.IGNORECASE)
+
+
+def approval_signal_present(note: str, proposal_id: str,
+                            templates: list[str]) -> bool:
+    """True when `note` quotes an approval signal for `proposal_id` (P-0142).
+
+    Shared predicate behind the approve gate and audit Check 23. `templates`
+    comes from `approval_signals(cfg)`.
+    """
+    return any(_signal_regex(t, proposal_id).search(note) for t in templates)
+
+
 _APPROVAL_CRITERIA_HEADING = "## Approval Criteria"
 _CHECK_ITEM_RE = re.compile(r"^\s*-\s*\[[ xX]\]")
 _CHECK_TOKEN_RE = re.compile(r"(?:cmd|agent-rubric|human-verify):")
@@ -1485,8 +1555,10 @@ def transition_proposal(
 ) -> tuple[Path, str, str]:
     """Atomic state transition with State Log append.
 
-    Returns (path, prev_status, new_status). Caller (skill) is responsible
-    for checking user authorization signal for approve/reject. On submit
+    Returns (path, prev_status, new_status). Approve refuses unless `note`
+    quotes the owner's id-bound signal (config proposal_approval_signals,
+    P-0142); the caller (skill) still checks that the words are the owner's,
+    and checks the signal for reject. On submit
     (pending) and approve, a missing or malformed decision card prints a
     WARN and never blocks (P-0139; `allow_no_card` silences it).
 
@@ -1513,6 +1585,20 @@ def transition_proposal(
                 f"Transition {prev} → {new_status} not allowed for {proposal_id}; "
                 f"valid next states from {prev}: {ALLOWED_TRANSITIONS.get(prev, set())}"
             )
+
+        # P-0142: approve needs the owner's id-bound signal, quoted in --note.
+        # First check, before anything is printed or written. No exemption:
+        # an --allow flag would void it.
+        if new_status == "approved":
+            templates = _approval_signals()
+            if not approval_signal_present(note, proposal_id, templates):
+                raise ValueError(
+                    f"Cannot approve {proposal_id}: approval-signal gate -- --note "
+                    f"does not quote the owner's signal for {proposal_id} (config "
+                    f"{APPROVAL_SIGNALS_KEY}: {templates}). Only the owner's own "
+                    f"message in this turn counts; ask them, then quote it "
+                    f"verbatim (contracts/proposal_gate_schema.md section 4)."
+                )
 
         today = _today()
         fm["status"] = new_status

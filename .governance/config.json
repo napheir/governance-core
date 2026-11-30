@@ -30,5 +30,8 @@
     "consent": true,
     "consent_at": "2026-05-18T07:11:24Z",
     "consent_terms_version": 1
-  }
+  },
+  "proposal_approval_signals": [
+    "批准 {id}"
+  ]
 }

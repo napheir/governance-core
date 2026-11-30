@@ -50,9 +50,14 @@ take (a `!` command, a step in another project's session).
 
 ## After the decision
 
+For a proposal, "as you suggest", "ok" or an answer to the card is not an
+approval by itself. The owner's own message must also contain the project's
+id-bound approval sentence, for example "批准 P-0142" (`/proposal`, P-0142).
+When it does not, ask for that sentence.
+
 When the owner approves with "as you suggest" or similar, record which
 defaults were delegated:
-- for a proposal, in the approve `--note`;
+- for a proposal, in the approve `--note`, next to the owner's verbatim words;
 - otherwise, in STATE or the decision record.
 
 The owner can later see what they actually agreed to.

@@ -17,6 +17,23 @@ an initial copy; `rotate_state.py` ships in `tools/`).
 - 改动摘要 / 涉及文件 / 关键决策 / 测试结果
 -->
 
+### 2026-11-30 — P-0142 第 1 阶段：批准必须是 owner 的"批准 P-NNNN"（0.55.0，本地提交）
+
+- owner 说"批准 P-0142"，OQ1–OQ5 全部按默认。已通知 deva-vani core：可以把他们的 P-0078 标为 upstreamed，0.55.0 发布后再通知他们。
+- **lib**：approve 时检查 `--note` 里有没有本提案编号的批准句，没有就拒绝，不设豁免。批准句从 `.governance/config.json` 的 `proposal_approval_signals` 读，代码里没有默认值。匹配规则：
+  - 空格可省；
+  - 编号要完全一致；
+  - 前面紧挨着文字的不算，比如"不批准"。
+- **其他**：
+  - skill `/proposal` 与决策卡 skill 写明：只认 owner 本人在本轮写的批准句；转达的不算；不在创建或提交的同一轮批准。
+  - 契约 `proposal_gate_schema.md` 升到 1.3.0，core-manual 新增 §20。
+  - 新安装默认写入 `["approve {id}"]`。upgrade 不往已有 config 加这一项；缺这一项时 doctor 报 WARN，approve 报错并给出要加的那一行。
+  - 本仓库 config 写 `["批准 {id}"]`。版本号 0.55.0。
+- **测试**：新增 51 个。对照改动前的代码跑，49 个失败；两边都通过的两个是防护性测试。另有 4 个旧测试改为在 note 里写批准句。
+  - 全套 803 个通过，command-guard 42/42，boundary 78/78，doctor 正常，audit 0/76，knowledge 正常，wheel 检查通过。
+- **现场检查**：用 CLI approve P-0107，note 写"按你的建议做"和"批准 P-0142"（编号不对），都被拒（exit 1），P-0107 仍是 pending。批准通过的情况没有在 hub 上实跑（那需要 agent 自己写批准句），由单元测试覆盖，第 3 阶段在 deva-vani 实跑。
+- **发布注意**：master 已经是 0.55.0。0.54.0 要从 fc1d8ee 打 tag 发布（CI 构建的是 tag 指向的提交）。
+
 ### 2026-11-30 — P-0141 第 2 阶段：安装与现场检查通过；起草 P-0142（待批）
 
 - **P-0141 第 2 阶段**：owner 用 `!` 把新守卫复制到 `~/.claude/hooks/`。

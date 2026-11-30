@@ -246,13 +246,15 @@ def lib(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
     monkeypatch.setattr(pl, "_write_snapshot", lambda *a, **k: None)
     monkeypatch.setattr(pl, "_agents", lambda: ["core", "platform", "content"])
     monkeypatch.setattr(pl, "find_by_id", lambda pid: state["path"])
+    monkeypatch.setattr(pl, "_approval_signals", lambda: ["批准 {id}"])
     return state
 
 
 def test_lib_owner_may_transition_and_is_logged(tmp_path: Path, lib: dict) -> None:
     lib["path"] = _proposal(tmp_path, "platform")
-    pl.transition_proposal("P-9300", "approved", note="owner: ok")
-    assert "pending → approved (owner: ok) by platform" in lib["path"].read_text(encoding="utf-8")
+    pl.transition_proposal("P-9300", "approved", note="owner: 批准 P-9300")
+    assert ("pending → approved (owner: 批准 P-9300) by platform"
+            in lib["path"].read_text(encoding="utf-8"))
 
 
 def test_lib_other_agent_may_not_transition(tmp_path: Path, lib: dict) -> None:
@@ -266,7 +268,7 @@ def test_lib_other_agent_may_not_transition(tmp_path: Path, lib: dict) -> None:
 def test_lib_core_may_transition_any(tmp_path: Path, lib: dict) -> None:
     lib["caller"] = "core"
     lib["path"] = _proposal(tmp_path, "content")
-    pl.transition_proposal("P-9300", "approved", note="core curation")
+    pl.transition_proposal("P-9300", "approved", note="core curation: 批准 P-9300")
     assert "by core" in lib["path"].read_text(encoding="utf-8")
 
 

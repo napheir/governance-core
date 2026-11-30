@@ -1,13 +1,14 @@
 # Contract: Proposal Gate & Check Grammar
 
-**Version**: 1.2.0
+**Version**: 1.3.0
 **Status**: active
 **Owner**: core
 **Consumers**: all agents (write Approval Criteria + execution-class phase gates
 + Workflow Execution declarations), `tools/proposal_lib.py`
 (`approval_criteria_adequacy`, `gate_calibration_adequacy`,
-`workflow_declaration_adequacy`, `run`), `tools/audit_proposals.py` (Checks 15,
-16, 22), `.claude/commands/proposal.md` (skill).
+`workflow_declaration_adequacy`, `approval_signal_present`, `run`),
+`tools/audit_proposals.py` (Checks 15, 16, 22), `.claude/commands/proposal.md`
+(skill), `governance-core doctor` (approval-signal config WARN).
 
 Defines the small, runner-agnostic grammar that makes a proposal's acceptance
 signals **decidable** (P-0119). Builds on the two existing approve-time
@@ -107,6 +108,35 @@ gate -- <reason>` on stderr when it fails, and never blocks. `--allow-no-card`
 silences it (justify in `--note`). Substance is the owner's call; the card's
 content is defined by the shipped skill `owner-decision-card`.
 
+**Owner approval signal (P-0142), BLOCK, no exemption.** A proposal is
+approved only on the owner's own id-bound sentence.
+
+- **Config.** `proposal_approval_signals` in `.governance/config.json` is a
+  non-empty list of templates. Each template contains `{id}` exactly once plus
+  other non-space text, for example `["批准 {id}"]` or `["approve {id}"]`.
+  - There is no code default; the owner picks the sentence.
+  - New installs are seeded with `["approve {id}"]`. Upgrade never writes the key
+    into an existing config.
+  - When the key is missing or malformed, approve refuses with the line to add,
+    and `governance-core doctor` prints a WARN (its exit code is unchanged).
+- **Predicate.** `approval_signal_present(note, proposal_id, templates)` is true
+  when the approve `--note` contains one template's text with `{id}` replaced
+  by this proposal's id. Matching rules:
+  - any whitespace run in the template is optional, and full-width spaces count;
+  - the id must match exactly and must not be followed by a digit;
+  - no word character may come right before the match, so "不批准 P-0142" and
+    "disapprove P-0142" do not count;
+  - matching is case-insensitive.
+- **Gate.** `transition` to `approved` checks this first, before any other gate
+  prints or writes, and raises `approval-signal gate` on a miss. There is no
+  `--allow-*` flag.
+- **Limit.** The lib reads only the agent-written note, so the gate is a
+  reminder and a record, not proof. The agent duties in `/proposal`:
+  - the sentence must be in the owner's own message in the current turn; peer
+    or cross-session relays do not count;
+  - never approve in the turn that created or submitted the proposal;
+  - quote the owner verbatim in `--note`.
+
 ## 5. Workflow Execution declaration (opt-in — `orchestration: workflow`)
 
 A proposal whose frontmatter carries `orchestration: workflow` (frontmatter
@@ -172,6 +202,9 @@ whether the scale or cost is right. That stays the approver's call.
 
 ## 7. Versioning
 
+- **1.3.0** (2026-11-30, P-0142): §4 owner approval signal, a BLOCK on approve
+  with no exemption (`approval_signal_present`, config
+  `proposal_approval_signals`, doctor WARN when the key is missing).
 - **1.2.0** (2026-11-17, P-0139): §4 owner decision card WARN on submit and
   approve (`decision_card_adequacy`, `--allow-no-card`); the scaffold opens
   with `## Decision Card`.
