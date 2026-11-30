@@ -145,6 +145,19 @@ def test_fast_approval_warns(root: Path) -> None:
     warns = ap._check_approval_signals(_regions(), root)
     assert len(warns) == 1
     assert "p-0077-x.md approved 1 s after submit" in warns[0]
+    assert "a quick genuine reply is possible" in warns[0]
+
+
+def test_gate_landing_day_is_grandfathered(root: Path) -> None:
+    """The gate shipped during 2026-11-30; deva-vani approved P-0072 to P-0077
+    that day before upgrading, so that day is not re-checked."""
+    day = "2026-11-30"
+    assert ap.APPROVAL_SIGNAL_CUTOVER > day
+    p = _proposal(_inflight(root, "p-9608-x.md"), "P-9608",
+                  [f"- {day}: pending → approved (owner: 都做) by core"])
+    _journal(root, [_rec(f"{day}T08:00:10Z", "transition draft->pending"),
+                    _rec(f"{day}T08:00:11Z", "transition pending->approved")])
+    assert ap._check_approval_signals(_regions([p]), root) == []
 
 
 def test_later_approval_is_quiet(root: Path) -> None:

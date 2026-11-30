@@ -5,6 +5,24 @@
 
 ---
 
+### 2026-11-30 — 发布 0.55.0（P-0142）；起草 P-0143（角色文件登记，待批）
+
+- owner 说"确认发布"。
+  - 推送 00c0b7f。GitHub Release v0.55.0 从 master 打 tag，CI 成功。
+  - 核对：v0.55.0 为 Latest；PyPI latest=0.55.0，有 wheel 和 sdist。
+  - release notes 里写了一个"已知问题"（从 0.54.0 起就有）：业务 agent 自己的角色文件过不了分支审计。
+- **这个问题是 deva-vani core 预览 0.54.0 时发现的**（只读预览，他们的升级在等我们）。
+  - P-0140 规定执行文件只许 core 改，却没说业务 agent 自己的角色文件放在哪里才算 core 的内容。分支审计只认 core 历史里出现过的版本，而这些文件只在各自的业务分支上。
+  - 受影响的项目（只读查看各分支）：
+    - deva-vani 4 个文件（其中 `content-inspiration.md` 带 Playwright MCP）；
+    - trade 1 个（`feature/data-analysis` 上的 `data-specialist.md`，其余角色文件都在 master 上）；
+    - auto-tax 不受影响。
+- **P-0143**（待批，在 shared_state，关联 P-0140）：core 在 config 的 `execution_file_pins` 里按 agent、路径和 git blob 哈希登记。登记过、且内容一致的文件，在提交检查、分支审计和 sync_infra 里放行，只限这个 agent 的 clone；内容不一致报 `pin-mismatch`。
+  - 默认：废掉 `execution_file_allow`；hooks 和 settings 不能登记；auto-tax 现在升 0.55.0，deva-vani 和 trade 等 0.56.0。
+  - 已告诉 deva-vani：继续等升级，不要把文件放进 master，也不要加 `execution_file_allow`。
+- 他们核对了另外 4 个快速批准：P-0026、P-0050、P-0055 是 owner 真写了"批准 P-NNNN"；P-0041 是对决策卡的真实回复，按旧规则算数，不再追查。
+
+
 ### 2026-11-30 — P-0142 第 2 阶段：审计 Check 23（0.55.0，本地提交）
 
 - owner："等 0.55.0 一起升，继续做第 2 阶段"。trade、auto-tax 不升 0.54.0，等 0.55.0 一次升完。

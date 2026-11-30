@@ -136,8 +136,9 @@ approved only on the owner's own id-bound sentence.
     or cross-session relays do not count;
   - never approve in the turn that created or submitted the proposal;
   - quote the owner verbatim in `--note`.
-- **Audit Check 23 (WARN).** Approvals on or after 2026-11-30, the date the gate
-  landed, are re-checked; earlier ones are grandfathered.
+- **Audit Check 23 (WARN).** Approvals on or after 2026-12-01 are re-checked;
+  earlier ones are grandfathered. The gate shipped during 2026-11-30, and some
+  approvals that day predate it, so the first fully gated day is the cutover.
   - (a) Every in-flight or archived `pending → approved` State Log line must
     satisfy `approval_signal_present` for that proposal's id. A missing config
     key gives one WARN saying approvals cannot be checked.

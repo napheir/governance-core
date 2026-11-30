@@ -17,6 +17,24 @@ an initial copy; `rotate_state.py` ships in `tools/`).
 - 改动摘要 / 涉及文件 / 关键决策 / 测试结果
 -->
 
+### 2026-11-30 — deva-vani 现场检查通过，P-0140 完成；Check 23 截止日期修正（0.56.1，本地提交）
+
+- **deva-vani 已升到 0.56.0**（他们的 P-0082，master 09fb033）：
+  - 4 个 clone 的 doctor 正常，他们的测试 971 个通过、5 个跳过；
+  - config 里登记了 4 个角色文件，批准句是 `["批准 {id}", "approve {id}", "agree {id}"]`。
+- **现场检查**：
+  - P-0140 三项全部通过：业务 agent 改自己的角色文件被拦（exit 2）；往 hooks 目录 cp 文件被拦（exit 2）；sync_infra 0 FAIL 0 WARN，三个业务分支的审计都没有违规。
+  - P-0142 两半都通过：不带批准句的被拒；之后 owner 在下一轮写了"……批准 P-0083"，夹在长消息中间也能识别，approve 通过（scratch P-0083）。
+  - 他们的 P-0078 已标为 upstreamed，指向 hub 的 P-0142；他们 core 的 P-0081 回链。P-0142 的退出条件已全部满足。
+- **P-0140** 按 0b0f54c 标为 implemented；归档要等 owner 同意。
+- **Check 23 的 bug**：截止日期定成了 2026-11-30 当天，可是 content 的 P-0072 到 P-0077 是当天、在他们升级之前批的，结果报了 12 条 WARN，违背了"不追查旧批准"的设计。
+  - 截止日期改为 2026-12-01；"提交后很快就批准"的 WARN 文字补一句"也可能是 owner 很快回复"。
+  - 新增 1 个测试，改了 1 个测试；对照 HEAD，正好这两个失败。
+  - 只读跑 deva-vani 的真实数据：WARN 从 13 条变成 0 条。
+  - 版本号 0.56.1。
+  - 验证：全套 859 个通过，command-guard 42/42，boundary 78/78，doctor 正常，knowledge 正常，wheel 检查通过。发布要等 owner 确认。
+- **待 owner 决定**：120 秒的阈值会把 owner 很快的真实回复也报成 WARN（真实回复 58–115 秒；同一轮批准都在 0–1 秒）。建议改成 30 秒（改的是 owner 批过的 OQ5）。
+
 ### 2026-11-30 — 发布 0.56.0（P-0143，含 P-0142）
 
 - owner 说"确认发布"。
@@ -52,23 +70,6 @@ an initial copy; `rotate_state.py` ships in `tools/`).
   - deva-vani：加登记前正好是他们报告的 4 个角色文件违规；加登记后三个分支全部干净。
   - trade：回放跑不起来，原因是 trade 把 `.governance/config.json` gitignore 了（`.gitignore:27`），core ref 上没有 config，登记永远不会生效。所以加了 `pins-uncommitted` 提示，契约也写明了。
   - trade 有两条路：把 config 纳入 git（P-0132 之后 config 里已经没有密钥），或者像它另外 7 个角色文件一样，把 `data-specialist.md` 放进 master。这要 owner 在 trade 的会话里决定。
-
-### 2026-11-30 — 发布 0.55.0（P-0142）；起草 P-0143（角色文件登记，待批）
-
-- owner 说"确认发布"。
-  - 推送 00c0b7f。GitHub Release v0.55.0 从 master 打 tag，CI 成功。
-  - 核对：v0.55.0 为 Latest；PyPI latest=0.55.0，有 wheel 和 sdist。
-  - release notes 里写了一个"已知问题"（从 0.54.0 起就有）：业务 agent 自己的角色文件过不了分支审计。
-- **这个问题是 deva-vani core 预览 0.54.0 时发现的**（只读预览，他们的升级在等我们）。
-  - P-0140 规定执行文件只许 core 改，却没说业务 agent 自己的角色文件放在哪里才算 core 的内容。分支审计只认 core 历史里出现过的版本，而这些文件只在各自的业务分支上。
-  - 受影响的项目（只读查看各分支）：
-    - deva-vani 4 个文件（其中 `content-inspiration.md` 带 Playwright MCP）；
-    - trade 1 个（`feature/data-analysis` 上的 `data-specialist.md`，其余角色文件都在 master 上）；
-    - auto-tax 不受影响。
-- **P-0143**（待批，在 shared_state，关联 P-0140）：core 在 config 的 `execution_file_pins` 里按 agent、路径和 git blob 哈希登记。登记过、且内容一致的文件，在提交检查、分支审计和 sync_infra 里放行，只限这个 agent 的 clone；内容不一致报 `pin-mismatch`。
-  - 默认：废掉 `execution_file_allow`；hooks 和 settings 不能登记；auto-tax 现在升 0.55.0，deva-vani 和 trade 等 0.56.0。
-  - 已告诉 deva-vani：继续等升级，不要把文件放进 master，也不要加 `execution_file_allow`。
-- 他们核对了另外 4 个快速批准：P-0026、P-0050、P-0055 是 owner 真写了"批准 P-NNNN"；P-0041 是对决策卡的真实回复，按旧规则算数，不再追查。
 
 ### 2026-11-25 — P-0141 第 1 阶段：用户级 `~/.claude/` 只放行用户数据（并入 0.54.0，本地提交）
 

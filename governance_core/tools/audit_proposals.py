@@ -135,9 +135,11 @@ APPROVAL_CRITERIA_CUTOVER = "2026-07-08"
 # Check 16 (P-0119): the execution-class calibrated-gate grammar is new too.
 GATE_CALIBRATION_CUTOVER = "2026-07-08"
 
-# Check 23 (P-0142): the approval-signal gate landed on this date; earlier
-# approvals predate it and are grandfathered.
-APPROVAL_SIGNAL_CUTOVER = "2026-11-30"
+# Check 23 (P-0142): the approval-signal gate shipped during 2026-11-30, and
+# consumers made approvals that day before upgrading (deva-vani content's
+# P-0072 to P-0077), so the first fully gated day is the next one. Earlier
+# approvals are grandfathered.
+APPROVAL_SIGNAL_CUTOVER = "2026-12-01"
 # A journal pending->approved this soon after the same file's draft->pending
 # was very likely written in the turn that submitted it.
 SAME_TURN_APPROVAL_SEC = 120
@@ -837,8 +839,9 @@ def _check_approval_signals(regions: dict, repo_root: Path) -> list:
             if gap < SAME_TURN_APPROVAL_SEC:
                 warnings.append(
                     f"Check 23 WARN: {rec['path']} approved {int(gap)} s after "
-                    f"submit -- likely in the same turn; confirm the owner "
-                    f"approved it in a later message (P-0142)")
+                    f"submit -- likely in the same turn, though a quick genuine "
+                    f"reply is possible; compare the approve note with the "
+                    f"owner's own later message (P-0142)")
     return warnings
 
 
