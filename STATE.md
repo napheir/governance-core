@@ -17,6 +17,18 @@ an initial copy; `rotate_state.py` ships in `tools/`).
 - 改动摘要 / 涉及文件 / 关键决策 / 测试结果
 -->
 
+### 2026-11-30 — 发布 0.56.0（P-0143，含 P-0142）
+
+- owner 说"确认发布"。
+- 推送 250ca81。GitHub Release v0.56.0 从 master 打 tag，CI 成功（publish-pypi 17 秒）。
+- 核对：v0.56.0 为 Latest；PyPI 的 `/pypi/governance-core/0.56.0/json` 有 wheel 和 sdist（总览接口当时还显示 0.55.0，是缓存延迟）。
+- 已通知 deva-vani core 升级步骤：
+  - 4 个 clone 直接升 0.56.0；
+  - owner 审角色文件后，core 登记 4 个文件，提交并 `/sync-repos`；
+  - 加 `proposal_approval_signals`；
+  - 回报 sync_infra、分支审计、P-0140 和 P-0142 的现场检查结果。
+- trade、auto-tax 等 owner 在各自会话里升级。owner 已接受的默认：auto-tax 直接升 0.56.0；trade 把 `data-specialist.md` 放进 master。
+
 ### 2026-11-30 — P-0143 第 1 阶段：core 按哈希登记业务 agent 的执行文件（0.56.0，本地提交）
 
 - owner 说"批准 P-0143"，OQ1–OQ4 全部按默认。已通知 deva-vani core。
@@ -57,20 +69,6 @@ an initial copy; `rotate_state.py` ships in `tools/`).
   - 默认：废掉 `execution_file_allow`；hooks 和 settings 不能登记；auto-tax 现在升 0.55.0，deva-vani 和 trade 等 0.56.0。
   - 已告诉 deva-vani：继续等升级，不要把文件放进 master，也不要加 `execution_file_allow`。
 - 他们核对了另外 4 个快速批准：P-0026、P-0050、P-0055 是 owner 真写了"批准 P-NNNN"；P-0041 是对决策卡的真实回复，按旧规则算数，不再追查。
-
-### 2026-11-30 — P-0142 第 2 阶段：审计 Check 23（0.55.0，本地提交）
-
-- owner："等 0.55.0 一起升，继续做第 2 阶段"。trade、auto-tax 不升 0.54.0，等 0.55.0 一次升完。
-- **Check 23**（只报 WARN）：从 2026-11-30 起的批准（更早的不追查）。
-  - (a) 在途和已归档提案 State Log 里的 `pending → approved` 行，要带本提案编号的批准句；用的是和 approve 门同一个判定函数。config 缺这一项时只报一条 WARN。
-  - (b) 只在多 agent 项目里查：从 shared_state 日志里找出提交后 120 秒内就批准的提案。
-- **测试**：新增 14 个。在 HEAD 上测试文件收集阶段就失败。另做了一个对照（HEAD 加上常量和一个什么都不报的空检查）：7 个该报 WARN 的测试失败，7 个检查不误报的测试通过。
-  - 全套 817 个通过，command-guard 42/42，boundary 78/78，doctor 正常，hub audit 0/76 无 WARN，knowledge 正常，wheel 检查通过。
-- **文档**：契约 §4 补 Check 23（仍是 1.3.0，还没发布）；core-manual §20；`/proposal` 加一句。
-- **只读回放 deva-vani 的真实日志**（临时放宽截止日期；他们的工作区前后无改动）：
-  - P-0070 到 P-0077 全部被标出，都是提交后 0–1 秒就批准；
-  - 另标出 P-0026、P-0041、P-0050、P-0055（58–115 秒），可能是 owner 很快回复的，交他们核对。
-- 之前有一条命令误写了 `cd` 进 deva-vani，被边界守卫拦下，什么都没执行，已改用 `git -C`。
 
 ### 2026-11-25 — P-0141 第 1 阶段：用户级 `~/.claude/` 只放行用户数据（并入 0.54.0，本地提交）
 
