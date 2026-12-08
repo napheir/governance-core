@@ -17,6 +17,18 @@ an initial copy; `rotate_state.py` ships in `tools/`).
 - 改动摘要 / 涉及文件 / 关键决策 / 测试结果
 -->
 
+### 2026-12-08 — 发布 0.56.2（P-0144 第 1 阶段）
+
+- owner 说"确认发布"。
+- 发布前：fetch 后远端没有新提交；doctor 正常，portability 18/18，boundary 85/85，command-guard 42/42。
+- 推送了之前留在本地的 4 个提交（feee0ab、844836e、055cc98、50f1a0a），修复发布后其中的细节可以公开。
+- 打 tag v0.56.2（目标 50f1a0a），CI 成功。核对：v0.56.2 为 Latest；PyPI `/0.56.2/json` 有 wheel 和 sdist。
+- release notes（`artifacts/p0144/release_notes_0.56.2.md`）只写规则和升级步骤，不写缺口能造成什么影响。
+- **待办**：
+  - owner 用 `!` 在本机重新安装用户全局守卫，我核对并做现场检查；
+  - 通知 deva-vani core：Mac 装 0.56.2，config 可以改成相对路径 `../shared_state` 并提交；
+  - P-0144 第 1 阶段的收尾条件是 deva-vani 的 Mac 装上；第 2–4 阶段之后再做。
+
 ### 2026-12-08 — P-0144 第 1 阶段：macOS 上的路径大小写处理 + config 相对路径（0.56.2，本地提交）
 
 - owner 说"批准 P-0144"，OQ1–OQ5 全部按默认。
