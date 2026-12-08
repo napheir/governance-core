@@ -17,6 +17,20 @@ an initial copy; `rotate_state.py` ships in `tools/`).
 - 改动摘要 / 涉及文件 / 关键决策 / 测试结果
 -->
 
+### 2026-12-08 — P-0144 第 1 阶段：deva-vani 的 Mac 已装上 0.56.2
+
+- deva-vani core（agent-core-37）问到 `derive_session_boundary.py`。
+  - 答复：仍然需要。守卫启动时导入它，缺了就跳过所有检查。0.56.2 没改它，所以新机器两个都要拷，已经装过的机器只换守卫。
+  - v0.56.2 的 release notes 已经补上这一段（`gh release edit`，只改说明，没改代码和版本）。
+  - 本机的 helper 和源文件一致（cmp）。
+- deva-vani core（agent-core-d3）报告：Mac 上 0.56.2 跑完他们 runbook 的全套检查，全部通过。
+  - 覆盖：四个 clone 的 doctor、tools 测试、两个守卫文件的 cmp、往 `~/Desktop` 写入时守卫当场拦下、各项 audit。
+  - Windows 那台也已升到 0.56.2，990 passed、5 skipped。
+  - 这是对方 owner 转达的同伴报告，不是我自己核对的结果；我答复不需要原样输出。
+- Mac 多装的两个包（httpx2、markdown）不是 gc 的依赖：gc 只声明 filelock、python-frontmatter、PyYAML，包里也不导入这两个。已建议他们写进 deva-vani 自己的 requirements，并请他们列出其他手工步骤，供第 2 阶段写装机说明。
+- P-0144 正文记下了第 1 阶段的收尾情况。
+- **剩下一项**：本机用户全局守卫仍是旧版（和源文件 cmp 不一致），等 owner `! cp` 后我做现场检查。
+
 ### 2026-12-08 — 发布 0.56.2（P-0144 第 1 阶段）
 
 - owner 说"确认发布"。
@@ -52,27 +66,3 @@ an initial copy; `rotate_state.py` ships in `tools/`).
   - 发布 0.56.2 要 owner 确认；
   - 发布后 owner 用 `!` 重新安装用户全局守卫，我做现场检查；
   - 之前因为含有漏洞细节而没推送的本地提交，随这次发布一起推送。
-
-### 2026-12-08 — 发布 0.56.1；deva-vani 迁到 Mac 的问答；起草 P-0144（待批）
-
-- **发布 0.56.1**：owner 说"确认发布，起草"，阈值没有另外指示，保持 120 秒。
-  - 发布前：fetch 后远端没有新提交；跑了相关测试 137 个和 doctor，都正常。
-  - 推送 243e006，打 tag v0.56.1，CI 成功。
-  - 核对：v0.56.1 为 Latest；PyPI `/0.56.1/json` 有 wheel 和 sdist。
-- **deva-vani 迁到新成员的 Mac**（他们的 P-0085，owner 已批）。owner 的硬性要求：个人账号信息一律不给新成员。
-  - 回答了他们 core（agent-core-37）的 6 个问题：
-    - 授权码：按项目单独签发，旧码可以单独吊销；
-    - hook 里写死了 `python`；
-    - config 里的绝对路径要在切换时手动改并提交；
-    - 用户全局守卫在 macOS 上的大小写问题；
-    - shared_state 原样打包拷贝不会误报；
-    - `supersedes` 只能写绝对路径。
-  - 还核对了 shared_state 的大小写：在 shared_state 内部，换了大小写的路径都会被拦下；唯一的缺口在设了 override 时。
-  - Mac 上的运行规则：绝不设 `CLAUDE_BOUNDARY_OVERRIDE`。
-  - 授权码：owner 已在本会话签发，项目 deva-vani，schema 2，有效期到 2027-12-08，指纹 `dc2c618aa77b…e2d0dc`。码只写进了 gitignore 的 `artifacts/deva-vani-mac.code`，没有打印。由 owner 私下交给新成员，交完后删掉这个文件。
-    - `consumer_registry.json` 每个项目只记最后一次签发，所以表里看不到旧的 Windows 码。它仍然有效，到 2027-11-05 才过期，要吊销需另做：deva-vani 在本地算出旧码的 sha256，owner 用 `revoke_consumer.py --code-sha256` 吊销。
-- **P-0144**（待批，在 shared_state，发布前保密）：
-  - ① 会导致拦截的路径判断不区分大小写，判断放行的地方仍区分；单独发 0.56.2；
-  - ② doctor 检查能不能找到 `python`，并补新机器装机说明；
-  - ③ 提案之间的引用用 `P-NNNN` 编号；
-  - ④ CI 在三个平台上跑测试，用 CI 专用授权码。
