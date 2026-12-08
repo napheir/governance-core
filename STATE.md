@@ -17,6 +17,21 @@ an initial copy; `rotate_state.py` ships in `tools/`).
 - 改动摘要 / 涉及文件 / 关键决策 / 测试结果
 -->
 
+### 2026-12-08 — 发布 0.57.0（P-0144 第 2 阶段）
+
+- owner 说"确认发布"。
+- 发布前：fetch 后远端没有新提交；doctor 正常，打出 `hook interpreter: python -> ...\.venv\Scripts\python.EXE (governance_core 0.57.0)`。
+- 推送 4b201ba，打 tag v0.57.0，CI 成功。核对：v0.57.0 为 Latest；PyPI `/0.57.0/json` 有 wheel 和 sdist。
+- 这次没改用户全局守卫，不用重装。
+- deva-vani 的跟进（同伴报告）：
+  - Mac 上的用户级守卫已改用 venv python 的完整路径；PATH 只剩 `/usr/bin:/bin` 时，写项目外被拦（exit 2），写项目内放行（exit 0）；
+  - 他们自己的依赖写进了 `tools/requirements.txt`；
+  - 全套检查重跑后全部通过。
+- **待办**：
+  - 第 2 阶段的收尾条件：deva-vani 新成员对照 §21 复核（已通知他们）；
+  - 第 3 阶段：提案之间的引用改用 P-NNNN；
+  - 第 4 阶段：需要 owner 签发 CI 专用授权码。
+
 ### 2026-12-08 — P-0144 第 2 阶段：doctor 检查 hook 用的 python + 新机器装机说明（0.57.0，本地提交）
 
 - **起因**：deva-vani core（agent-core-d3）转来新成员的 Mac 装机记录（同伴报告）。
@@ -57,15 +72,3 @@ an initial copy; `rotate_state.py` ships in `tools/`).
 - Mac 多装的两个包（httpx2、markdown）不是 gc 的依赖：gc 只声明 filelock、python-frontmatter、PyYAML，包里也不导入这两个。已建议他们写进 deva-vani 自己的 requirements，并请他们列出其他手工步骤，供第 2 阶段写装机说明。
 - P-0144 正文记下了第 1 阶段的收尾情况。
 - **剩下一项**：本机用户全局守卫仍是旧版（和源文件 cmp 不一致），等 owner `! cp` 后我做现场检查。
-
-### 2026-12-08 — 发布 0.56.2（P-0144 第 1 阶段）
-
-- owner 说"确认发布"。
-- 发布前：fetch 后远端没有新提交；doctor 正常，portability 18/18，boundary 85/85，command-guard 42/42。
-- 推送了之前留在本地的 4 个提交（feee0ab、844836e、055cc98、50f1a0a），修复发布后其中的细节可以公开。
-- 打 tag v0.56.2（目标 50f1a0a），CI 成功。核对：v0.56.2 为 Latest；PyPI `/0.56.2/json` 有 wheel 和 sdist。
-- release notes（`artifacts/p0144/release_notes_0.56.2.md`）只写规则和升级步骤，不写缺口能造成什么影响。
-- **待办**：
-  - owner 用 `!` 在本机重新安装用户全局守卫，我核对并做现场检查；
-  - 通知 deva-vani core：Mac 装 0.56.2，config 可以改成相对路径 `../shared_state` 并提交；
-  - P-0144 第 1 阶段的收尾条件是 deva-vani 的 Mac 装上；第 2–4 阶段之后再做。
