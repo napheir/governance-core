@@ -5,6 +5,21 @@
 
 ---
 
+### 2026-12-08 — P-0144 第 1 阶段：deva-vani 的 Mac 已装上 0.56.2
+
+- deva-vani core（agent-core-37）问到 `derive_session_boundary.py`。
+  - 答复：仍然需要。守卫启动时导入它，缺了就跳过所有检查。0.56.2 没改它，所以新机器两个都要拷，已经装过的机器只换守卫。
+  - v0.56.2 的 release notes 已经补上这一段（`gh release edit`，只改说明，没改代码和版本）。
+  - 本机的 helper 和源文件一致（cmp）。
+- deva-vani core（agent-core-d3）报告：Mac 上 0.56.2 跑完他们 runbook 的全套检查，全部通过。
+  - 覆盖：四个 clone 的 doctor、tools 测试、两个守卫文件的 cmp、往 `~/Desktop` 写入时守卫当场拦下、各项 audit。
+  - Windows 那台也已升到 0.56.2，990 passed、5 skipped。
+  - 这是对方 owner 转达的同伴报告，不是我自己核对的结果；我答复不需要原样输出。
+- Mac 多装的两个包（httpx2、markdown）不是 gc 的依赖：gc 只声明 filelock、python-frontmatter、PyYAML，包里也不导入这两个。已建议他们写进 deva-vani 自己的 requirements，并请他们列出其他手工步骤，供第 2 阶段写装机说明。
+- P-0144 正文记下了第 1 阶段的收尾情况。
+- **剩下一项**：本机用户全局守卫仍是旧版（和源文件 cmp 不一致），等 owner `! cp` 后我做现场检查。
+
+
 ### 2026-12-08 — 发布 0.56.2（P-0144 第 1 阶段）
 
 - owner 说"确认发布"。

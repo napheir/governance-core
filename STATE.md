@@ -17,6 +17,22 @@ an initial copy; `rotate_state.py` ships in `tools/`).
 - 改动摘要 / 涉及文件 / 关键决策 / 测试结果
 -->
 
+### 2026-12-08 — P-0144 第 2 阶段：§21 按 Mac 的实际过程补全；deva-vani 的两条建议
+
+- deva-vani 新成员的答复已经齐了（同伴报告）。
+  - runbook 第 1–6 节没有报错；doctor 只多了第一次运行时的 revocation feed 提示。
+  - 通用的部分补进了 core-manual §21：
+    - 第 0 步：`gh auth login --web` + `gh auth setup-git`；
+    - Python 从哪来；底层 Python 被删或被换后要重建 venv；
+    - 授权码文件放在仓库外、权限 600，用 `"$(cat ...)"` 传入；
+    - shared_state 按原字节拷贝，用 sha256 清单核对；
+    - 第一次跑 doctor 时的 revocation 提示；
+    - 哪些拦截属于正常现象。
+  - node 和 corepack 是他们项目自己的需要，没写。只改了文档，随下次发布带出；推到 master 后他们可以直接复核。
+- 两条建议，都超出 P-0144 的范围，交 owner 决定：
+  1. **守卫的端到端检查**。venv 的底层 Python 消失时，settings.json 里写的绝对路径守卫命令会以非 2 退出，什么都不拦，而 doctor 不检查这条命令。建议新开一个提案：doctor 和 SessionStart 用实际配置的守卫命令跑一次关键路径写入探测，必须看到 exit 2，同时核对两个守卫文件和项目副本是否一致。
+  2. **Check 12**（`audit_proposals`）。它拿 git 作者邮箱的前缀和 agent 名比较；gc 模型里所有 clone 用同一个人的 git 身份，永远比不上，只靠包里写死的 hub owner handle 保持安静（违反第四条）。deva-vani 新成员的每次归档都会报 WARN。归档归属在写入时已由 `archive_proposal` 强制检查（P-0057/P-0135）。建议撤掉。
+
 ### 2026-12-08 — 发布 0.57.0（P-0144 第 2 阶段）
 
 - owner 说"确认发布"。
@@ -58,17 +74,3 @@ an initial copy; `rotate_state.py` ships in `tools/`).
 - **待办**：
   - 第 2 阶段的收尾条件：deva-vani 新成员对照 §21 复核他们在 Mac 上的过程（还有两项没填）；
   - 发布 0.57.0 要 owner 确认。
-
-### 2026-12-08 — P-0144 第 1 阶段：deva-vani 的 Mac 已装上 0.56.2
-
-- deva-vani core（agent-core-37）问到 `derive_session_boundary.py`。
-  - 答复：仍然需要。守卫启动时导入它，缺了就跳过所有检查。0.56.2 没改它，所以新机器两个都要拷，已经装过的机器只换守卫。
-  - v0.56.2 的 release notes 已经补上这一段（`gh release edit`，只改说明，没改代码和版本）。
-  - 本机的 helper 和源文件一致（cmp）。
-- deva-vani core（agent-core-d3）报告：Mac 上 0.56.2 跑完他们 runbook 的全套检查，全部通过。
-  - 覆盖：四个 clone 的 doctor、tools 测试、两个守卫文件的 cmp、往 `~/Desktop` 写入时守卫当场拦下、各项 audit。
-  - Windows 那台也已升到 0.56.2，990 passed、5 skipped。
-  - 这是对方 owner 转达的同伴报告，不是我自己核对的结果；我答复不需要原样输出。
-- Mac 多装的两个包（httpx2、markdown）不是 gc 的依赖：gc 只声明 filelock、python-frontmatter、PyYAML，包里也不导入这两个。已建议他们写进 deva-vani 自己的 requirements，并请他们列出其他手工步骤，供第 2 阶段写装机说明。
-- P-0144 正文记下了第 1 阶段的收尾情况。
-- **剩下一项**：本机用户全局守卫仍是旧版（和源文件 cmp 不一致），等 owner `! cp` 后我做现场检查。

@@ -1240,7 +1240,9 @@ A WARN means the owner should confirm the approval; the audit changes nothing.
 
 How to bring an existing gc project up on another machine (Windows, macOS or Linux). Nothing personal moves with the project: each person uses their own git identity, gh login, Claude Code settings and memory, and their own authorization code.
 
-**1. A Python 3.11+ venv, first on PATH.** Every gc hook command is `python "<hook>"` (`installer.HOOK_PYTHON`). macOS ships only `python3`, at 3.9, which is too old for gc, and a shell alias does not reach hook processes. A venv provides `python` on every OS:
+**0. Access.** Sign in to GitHub with your own account and let git use it for private repositories: `gh auth login --web`, then `gh auth setup-git`. The repository owner adds you as a collaborator first.
+
+**1. A Python 3.11+ venv, first on PATH.** Every gc hook command is `python "<hook>"` (`installer.HOOK_PYTHON`). macOS ships only `python3`, at 3.9, which is too old for gc, and a shell alias does not reach hook processes. Install a newer Python first (on macOS, for example, Homebrew's `python@3.13`). A venv provides `python` on every OS:
 
 ```bash
 python3.13 -m venv ~/.venvs/gc        # any 3.11+; Windows: py -3.11 -m venv %USERPROFILE%\.venvs\gc
@@ -1248,8 +1250,9 @@ python3.13 -m venv ~/.venvs/gc        # any 3.11+; Windows: py -3.11 -m venv %US
 ```
 
 - Put `~/.venvs/gc/bin` (Windows: `...\.venvs\gc\Scripts`) first on PATH in your shell profile, and start Claude Code from that shell. A Claude Code started from the desktop or a launcher may not read your profile's PATH.
-- The project's own tools may need more packages; install them into the same venv.
+- The project's own tools may need more packages; install them into the same venv, ideally from a requirements file the project tracks.
 - `governance-core doctor` prints `hook interpreter: python -> <path> (governance_core <version>)`. It prints a WARN when `python` is not on PATH, or when it names a Python without governance-core; in that second case the gc hooks that need the package skip their checks.
+- A venv points at the Python it was built from. If that Python is removed or replaced (for example by a Homebrew upgrade), rebuild the venv, then repeat the checks in step 4.
 
 **2. Clone and upgrade.** Clone the project repositories with the same directory layout as on the other machines. Then, in every clone:
 
@@ -1259,8 +1262,10 @@ governance-core doctor --project-root <clone>
 ```
 
 - The code is stored in the gitignored `.governance/auth_code`; a fresh clone has none. Ask the gc owner for a code for your project ("Issuing codes (maintainer side)" above). A project may hold several live codes, one per person or machine, and each can be revoked on its own.
+- The code is a credential. Keep the file you received outside the repositories, readable only by you (`chmod 600`), and pass it as `--auth-code "$(cat <file>)"` so it never shows in a transcript.
 - `shared_state_root` and `install_root` may be relative, such as `../shared_state` (0.56.2); one tracked config then serves every machine.
-- `shared_state/` is not in git. Copy it from the old machine as it is, or start with it empty.
+- `shared_state/` is not in git. Copy it from the old machine as it is, byte for byte (an archive, not a re-save), or start with it empty. To check the copy, compare a sha256 list of its files from both machines.
+- On the first run doctor may note `revocation feed: not yet polled`; the runtime `auth-guard` polls it later.
 
 **3. The user-global guard.** In a terminal, from a project root, copy both files and check them:
 
@@ -1300,5 +1305,6 @@ On Windows the command is `C:/Users/<you>/.venvs/gc/Scripts/python.exe "C:/Users
 
 **What to expect.**
 - The Claude Code scratchpad directory is outside the project boundary, so writes there are blocked. Pipe the output, or write under `artifacts/` instead.
+- Other blocks that are working as intended: constitutional-review on `print(` in a script, command-guard on piping into a shell (`| sh -c`), and the repo-health alarm after rewriting commits (rebase, amend).
 - Git Bash idioms such as `pwd -W` become plain `pwd`.
 - After a release that changes the guard, reinstall the user-global copy on every machine (§19).
