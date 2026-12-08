@@ -33,7 +33,8 @@ an initial copy; `rotate_state.py` ships in `tools/`).
     - `supersedes` 只能写绝对路径。
   - 还核对了 shared_state 的大小写：在 shared_state 内部，换了大小写的路径都会被拦下；唯一的缺口在设了 override 时。
   - Mac 上的运行规则：绝不设 `CLAUDE_BOUNDARY_OVERRIDE`。
-  - 授权码：项目 deva-vani，有效期一年，由 owner 在本会话签发。
+  - 授权码：owner 已在本会话签发，项目 deva-vani，schema 2，有效期到 2027-12-08，指纹 `dc2c618aa77b…e2d0dc`。码只写进了 gitignore 的 `artifacts/deva-vani-mac.code`，没有打印。由 owner 私下交给新成员，交完后删掉这个文件。
+    - `consumer_registry.json` 每个项目只记最后一次签发，所以表里看不到旧的 Windows 码。它仍然有效，到 2027-11-05 才过期，要吊销需另做：deva-vani 在本地算出旧码的 sha256，owner 用 `revoke_consumer.py --code-sha256` 吊销。
 - **P-0144**（待批，在 shared_state，发布前保密）：
   - ① 会导致拦截的路径判断不区分大小写，判断放行的地方仍区分；单独发 0.56.2；
   - ② doctor 检查能不能找到 `python`，并补新机器装机说明；
