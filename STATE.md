@@ -17,6 +17,30 @@ an initial copy; `rotate_state.py` ships in `tools/`).
 - 改动摘要 / 涉及文件 / 关键决策 / 测试结果
 -->
 
+### 2026-12-08 — P-0144 第 1 阶段：macOS 上的路径大小写处理 + config 相对路径（0.56.2，本地提交）
+
+- owner 说"批准 P-0144"，OQ1–OQ5 全部按默认。
+- owner 已在本会话签发 deva-vani 的 Mac 授权码，已告诉 deva-vani core 如何在 Mac 上安装。
+- **规则**：凡是会导致拦截的路径判断，所有系统上都不区分大小写；凡是会导致放行的判断，仍按系统自己的方式比较。所以换大小写写法只会被多拦，不会被多放。
+  - session-boundary-guard：凭据和 Claude 配置这类关键路径、以及判断"是否在 `~/.claude/` 下"，都不区分大小写。
+    - 例外：Windows 系统目录保持精确比较，否则项目里叫 `windows/` 的目录也会被拦。
+    - 只是大小写不同才匹配上的路径，一律按 CRITICAL 拦，不会被当成用户数据放行。
+  - `_guard_common`：
+    - 判断"只许程序写的文件"和"别人的分区"时，都不区分大小写；
+    - shared_state 根目录只是换了大小写时，永远不判成"自己的分区"；
+    - 判断执行文件时不区分大小写；
+    - "系统自己的比较方式"改为按 `os.path.normcase` 的实际行为来决定。
+- **config 相对路径**：新增 `config.project_path`。`load_config` 和安装器的边界检查都按 clone 根目录来解析相对路径，同一份 config 两台机器都能用。
+- **文档**：契约 `execution_files.md` 升到 1.1.1（§1 大小写规则）；core-manual 补了相对路径和大小写的说明；版本号 0.56.2。
+- **测试**：
+  - 新增 `test_platform_portability.py` 18 个；boundary 脚本新增第 79–85 号用例。测试通过替换 `normcase` 和 `realpath` 来模拟 macOS。
+  - 校准：boundary 第 79–82 号在 HEAD 上失败（rc 0，override 放行了），第 83–85 号两边都通过；pytest 18 个里 11 个在 HEAD 上失败。
+  - 全套 877 个通过，command-guard 42/42，boundary 85/85，doctor 正常，wheel 检查通过。
+- **待办**：
+  - 发布 0.56.2 要 owner 确认；
+  - 发布后 owner 用 `!` 重新安装用户全局守卫，我做现场检查；
+  - 之前因为含有漏洞细节而没推送的本地提交，随这次发布一起推送。
+
 ### 2026-12-08 — 发布 0.56.1；deva-vani 迁到 Mac 的问答；起草 P-0144（待批）
 
 - **发布 0.56.1**：owner 说"确认发布，起草"，阈值没有另外指示，保持 120 秒。

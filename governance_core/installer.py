@@ -52,6 +52,7 @@ from typing import Any
 
 from governance_core.auth import codec
 from governance_core.auth import store as auth_store
+from governance_core.config import project_path
 
 logger = logging.getLogger("governance_core.installer")
 
@@ -767,7 +768,9 @@ def _boundary_anchor_wanted(project_root: Path, config: dict[str, Any]) -> bool:
         return False
     if "shared_state_root" not in config:
         return False
-    shared_parent = Path(config["shared_state_root"]).resolve().parent
+    # A relative shared_state_root joins the project root (P-0144).
+    shared_parent = project_path(project_root.resolve(),
+                                 config["shared_state_root"]).resolve().parent
     return (os.path.normcase(str(shared_parent))
             == os.path.normcase(str(project_root.resolve().parent)))
 

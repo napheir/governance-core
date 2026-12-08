@@ -320,11 +320,28 @@ def normalize_path_for_match(p: str | Path) -> str:
     return str(resolved).replace("\\", "/")
 
 
+# Windows system directories keep the exact compare: resolve() returns their
+# on-disk case on Windows, and a folded compare would also catch any project
+# folder named "windows" (P-0144).
+CASE_EXACT_PATTERNS = ("/Windows/", "/Program Files/", "/Program Files (x86)/",
+                       "/ProgramData/")
+
+
 def hits_critical_path(target: str | Path) -> str | None:
-    """Return matched critical pattern (substring) or None."""
+    """Return matched critical pattern (substring) or None.
+
+    The credential and Claude Code configuration patterns match
+    case-insensitively on every OS (P-0144): a match leads to a block, and
+    macOS volumes are case-insensitive while resolve() keeps the given case.
+    CASE_EXACT_PATTERNS keep the exact compare.
+    """
     norm = normalize_path_for_match(target)
+    folded = norm.lower()
     for pat in CRITICAL_PATH_PATTERNS:
-        if pat in norm:
+        if pat in CASE_EXACT_PATTERNS:
+            if pat in norm:
+                return pat
+        elif pat.lower() in folded:
             return pat
     return None
 
@@ -479,15 +496,19 @@ def _match_key(p: str) -> str:
     return os.path.normcase(p).replace("\\", "/")
 
 
-def user_claude_rel(target: str | Path) -> str | None:
+def user_claude_rel(target: str | Path, *, fold: bool = False) -> str | None:
     """Return target's path relative to ~/.claude/, or None when outside it.
 
     Both sides are resolved first (so `..`, links and Git Bash `/c/...`
-    spellings cannot step around the check) and compared case-insensitively
-    on Windows. ~/.claude itself yields "".
+    spellings cannot step around the check). The compare is the OS's own
+    (case-insensitive on Windows); with `fold`, it is case-insensitive on
+    every OS (P-0144: deciding that a target is under ~/.claude/ leads to a
+    block, and macOS volumes are case-insensitive). ~/.claude itself yields "".
     """
     key = _match_key(normalize_path_for_match(target))
     base = _match_key(normalize_path_for_match(Path.home() / ".claude"))
+    if fold:
+        key, base = key.lower(), base.lower()
     if key == base:
         return ""
     if key.startswith(base + "/"):
@@ -528,9 +549,12 @@ def check_target(
     # allowed whatever the boundary. Everything else under it is user-level
     # configuration or code that every session on this machine loads; it is
     # denied like a critical path, before the boundary and override checks.
-    rel = user_claude_rel(target)
-    if rel is not None:
-        if is_user_data(rel):
+    # P-0144: "under ~/.claude/" is decided case-insensitively (it leads to a
+    # block); the user-data allowance keeps the OS's own compare, so a case
+    # variant never widens what is allowed.
+    if user_claude_rel(target, fold=True) is not None:
+        rel = user_claude_rel(target)
+        if rel is not None and is_user_data(rel):
             return
         block(
             "user-level Claude Code configuration (~/.claude/ outside its "

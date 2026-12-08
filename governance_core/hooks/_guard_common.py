@@ -263,13 +263,16 @@ def shared_state_root(repo_root: str = "") -> str:
     return os.path.normpath(os.path.join(root, "..", "shared_state"))
 
 
-def _matches(rel: str, pattern: str) -> bool:
+def _matches(rel: str, pattern: str, fold: bool = False) -> bool:
     """`pattern` (`dir/**`, or an fnmatch glob) matches shared_state-relative `rel`.
 
-    Case-insensitive on Windows, like the file system there.
+    The OS's own compare (os.path.normcase: case-insensitive on Windows);
+    with `fold`, case-insensitive on every OS (P-0144: for the
+    classifications that lead to a block, since macOS volumes are
+    case-insensitive too).
     """
     import fnmatch
-    if os.name == "nt":
+    if fold or os.path.normcase("A") == "a":
         rel, pattern = rel.lower(), pattern.lower()
     if pattern.endswith("/**"):
         prefix = pattern[:-3]
@@ -297,20 +300,26 @@ def shared_state_access(target: str, role: str, repo_root: str = "") -> tuple:
     base = os.path.normpath(os.path.abspath(shared_state_root(root)))
     tgt = os.path.normpath(os.path.abspath(native_path(target)))
     base_cmp, tgt_cmp = os.path.normcase(base), os.path.normcase(tgt)
-    if tgt_cmp != base_cmp and not tgt_cmp.startswith(base_cmp + os.sep):
+    exact = tgt_cmp == base_cmp or tgt_cmp.startswith(base_cmp + os.sep)
+    # P-0144: a case variant of the root (macOS volumes are case-insensitive,
+    # normcase is not) is still shared_state, but it may only be classified
+    # for a block: never "own".
+    folded = exact or (tgt_cmp.lower() == base_cmp.lower()
+                       or tgt_cmp.lower().startswith(base_cmp.lower() + os.sep))
+    if not folded:
         return "outside", ""
     rel = tgt[len(base):].lstrip("\\/").replace("\\", "/")
     lib_only = list(LIB_ONLY_PATTERNS) + _str_list(_config(root), "shared_state_lib_only")
-    if any(_matches(rel, p) for p in lib_only):
+    if any(_matches(rel, p, fold=True) for p in lib_only):
         return "lib-only", rel
-    if any(_matches(rel, p) for p in partition_patterns(role, root)):
+    if exact and any(_matches(rel, p) for p in partition_patterns(role, root)):
         return "own", rel
     try:
         names = [a["name"] for a in load_topology(root)["agents"]]
     except TopologyError:
         names = []
     for name in names:
-        if name != role and any(_matches(rel, p)
+        if name != role and any(_matches(rel, p, fold=True)
                                 for p in partition_patterns(name, root)):
             return "foreign", rel
     return "other", rel
@@ -481,8 +490,12 @@ def user_execution_file_kind(rel: str):
 
 
 def _relative_to(root: str, target: str):
-    """`target` relative to `root` (both resolved), or None when outside it."""
-    root_cmp, tgt_cmp = os.path.normcase(root), os.path.normcase(target)
+    """`target` relative to `root` (both resolved), or None when outside it.
+
+    Case-insensitive on every OS (P-0144): it only serves execution-file
+    classification, which leads to a block.
+    """
+    root_cmp, tgt_cmp = os.path.normcase(root).lower(), os.path.normcase(target).lower()
     if not tgt_cmp.startswith(root_cmp.rstrip(os.sep) + os.sep):
         return None
     return target[len(root):].lstrip("\\/")

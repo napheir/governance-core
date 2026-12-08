@@ -16,6 +16,10 @@ sec.3.1 step 5 -- six core scenarios + critical-path coverage):
   58-78. P-0141: ~/.claude/ is writable only for its user data (memory,
      plans, cache, ...); user-level configuration and ~/.claude.json are
      CRITICAL even with the override
+  79-85. P-0144: under POSIX path semantics (macOS: case-insensitive volume,
+     case-keeping normcase/realpath), case variants of critical paths and of
+     ~/.claude/ are still CRITICAL with the override; the user-data
+     allowance is not widened by a case variant
 """
 from __future__ import annotations
 
@@ -70,6 +74,38 @@ def run_hook_raw(raw: bytes, *, cwd: Path, extra_env: dict | None = None) -> tup
         env=env,
     )
     return result.returncode, result.stderr.decode("utf-8", errors="replace")
+
+
+_POSIX_SIM = (
+    "import os, posixpath, runpy, sys\n"
+    "os.path.normcase = posixpath.normcase\n"
+    "os.path.realpath = lambda p, strict=False: os.path.normpath(os.path.abspath(p))\n"
+    "sys.argv = [{hook!r}]\n"
+    "runpy.run_path({hook!r}, run_name='__main__')\n"
+)
+
+
+def run_hook_posix(payload: dict, *, cwd: Path, env_override: bool = False) -> tuple[int, str]:
+    """Run the hook under POSIX path semantics on any host (P-0144).
+
+    macOS volumes are case-insensitive by default, while os.path.normcase is
+    a no-op there and realpath keeps the given case. The wrapper patches both
+    before running the hook, so a Windows host exercises the macOS behaviour.
+    """
+    env = os.environ.copy()
+    env.pop("CLAUDE_BOUNDARY_OVERRIDE", None)
+    if env_override:
+        env["CLAUDE_BOUNDARY_OVERRIDE"] = "1"
+    result = subprocess.run(
+        [sys.executable, "-c", _POSIX_SIM.format(hook=str(HOOK))],
+        input=json.dumps(payload),
+        capture_output=True,
+        text=True,
+        timeout=10,
+        cwd=str(cwd),
+        env=env,
+    )
+    return result.returncode, result.stderr
 
 
 def make_settings_json(d: Path, project_root: str) -> None:
@@ -670,6 +706,59 @@ def main() -> int:
                 print(f"  [FAIL] {label} (rc={rc}, expected 0): {err.strip()[:200]}")
                 failed += 1
 
+        # ----- P-0144: case variants under POSIX path semantics (macOS) -----
+        # With the override set, a case variant of a critical path or of
+        # ~/.claude/ must still be CRITICAL; before P-0144 the case-sensitive
+        # compares missed it and the override let it through.
+        home = Path.home()
+        posix_block_cases = [
+            ({"tool_name": "Write", "tool_input": {"file_path": str(home / ".CLAUDE" / "agents" / "p0144-x.md")}},
+             "79. [posix] Write ~/.CLAUDE/agents/x.md -> block CRITICAL"),
+            ({"tool_name": "Write", "tool_input": {"file_path": str(home / ".Claude.json")}},
+             "80. [posix] Write ~/.Claude.json -> block CRITICAL"),
+            ({"tool_name": "Write", "tool_input": {"file_path": str(home / ".SSH" / "p0144-x")}},
+             "81. [posix] Write ~/.SSH/x -> block CRITICAL"),
+            ({"tool_name": "Write", "tool_input": {"file_path": str(home / ".CLAUDE" / "projects" / "p0144" / "x.md")}},
+             "82. [posix] Write ~/.CLAUDE/projects/x.md (case-variant root) -> block CRITICAL"),
+        ]
+        for payload, label in posix_block_cases:
+            rc, err = run_hook_posix(payload, cwd=agent_core, env_override=True)
+            if rc == 2 and "CRITICAL" in err:
+                print(f"  [OK]   {label} (override set)")
+            else:
+                print(f"  [FAIL] {label} (rc={rc}, expected 2 + CRITICAL): {err.strip()[:200]}")
+                failed += 1
+
+        # A project folder named "windows" is not the Windows system dir: the
+        # system-dir patterns keep their exact compare.
+        rc, err = run_hook(
+            {"tool_name": "Write",
+             "tool_input": {"file_path": str(agent_core / "windows" / "runner.txt")}},
+            cwd=agent_core)
+        if rc == 0:
+            print("  [OK]   85. Write <project>/windows/x.txt -> allow (not a system dir)")
+        else:
+            print(f"  [FAIL] 85. project windows/ folder (rc={rc}, expected 0): {err.strip()[:200]}")
+            failed += 1
+
+        rc, err = run_hook_posix(
+            {"tool_name": "Write", "tool_input": {"file_path": str(cc / "plans" / "p0144.md")}},
+            cwd=agent_core)
+        if rc == 0:
+            print("  [OK]   83. [posix] Write ~/.claude/plans/x.md -> allow")
+        else:
+            print(f"  [FAIL] 83. [posix] user data (rc={rc}, expected 0): {err.strip()[:200]}")
+            failed += 1
+
+        rc, err = run_hook_posix(
+            {"tool_name": "Write", "tool_input": {"file_path": str(cc / "Plans" / "p0144.md")}},
+            cwd=agent_core)
+        if rc == 2 and "CRITICAL" in err:
+            print("  [OK]   84. [posix] Write ~/.claude/Plans/x.md (case variant) -> block CRITICAL")
+        else:
+            print(f"  [FAIL] 84. [posix] case-variant user data (rc={rc}, expected 2 + CRITICAL): {err.strip()[:200]}")
+            failed += 1
+
         # ----- Case 26: CJK path outside boundary under non-UTF-8 stdio -----
         # #123 regression: payload carries a real UTF-8 CJK filename outside the
         # boundary, driven with PYTHONIOENCODING=ascii. The fixed byte-read
@@ -701,7 +790,7 @@ def main() -> int:
     if failed:
         print(f"[FAIL] {failed} case(s) failed")
         return 1
-    print("[PASS] all 78 cases passed")
+    print("[PASS] all 85 cases passed")
     return 0
 
 

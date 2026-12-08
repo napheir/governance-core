@@ -66,6 +66,20 @@ class GovernanceConfig:
         return self.consumer_id == HUB_CONSUMER_ID
 
 
+def project_path(root: Path, value: str) -> Path:
+    """Config path `value` as an absolute path.
+
+    A relative value (e.g. "../shared_state") joins the project root, so one
+    tracked config serves clones on different machines (P-0144); the same
+    rule as the hooks' _guard_common.shared_state_root. Absolute values are
+    returned unchanged.
+    """
+    path = Path(value)
+    if path.is_absolute():
+        return path
+    return Path(os.path.normpath(Path(root) / path))
+
+
 def load_config(project_root: str | Path | None = None) -> GovernanceConfig:
     """Load .governance/config.json from project root.
 
@@ -95,8 +109,8 @@ def load_config(project_root: str | Path | None = None) -> GovernanceConfig:
     )
     return GovernanceConfig(
         project_name=raw["project_name"],
-        install_root=Path(raw["install_root"]),
-        shared_state_root=Path(raw["shared_state_root"]),
+        install_root=project_path(root, raw["install_root"]),
+        shared_state_root=project_path(root, raw["shared_state_root"]),
         claude_dir=raw.get("claude_dir", ".claude"),
         core_agent_name=raw["core_agent_name"],
         core_branches=tuple(raw["core_branches"]),

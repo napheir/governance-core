@@ -1,6 +1,6 @@
 # Contract: Execution files in multi-agent projects
 
-**Version**: 1.1.0
+**Version**: 1.1.1
 **Status**: active
 **Owner**: core
 **Consumers**:
@@ -26,7 +26,14 @@ An execution file decides what Claude Code runs for an agent. It is either one o
 
 ## 1. Path set
 
-Paths are clone-relative, `/`-separated, and compared case-insensitively (Windows file systems are). `execution_file_kind(rel)` returns the kind, or None.
+Paths are clone-relative, `/`-separated, and compared case-insensitively (Windows file systems are, and so are macOS volumes by default). `execution_file_kind(rel)` returns the kind, or None.
+
+**Case rule (P-0144).** A check whose match leads to a block compares case-insensitively on every OS:
+- execution-file kinds, and absolute targets located in the clone or under the user's home;
+- in session-boundary-guard, the credential and Claude Code configuration critical paths, and "under `~/.claude/`". The Windows system-directory patterns keep the exact compare: Windows resolves them to their on-disk case, and folding would also catch any project folder named `windows`;
+- shared_state root containment, and the lib-only and foreign classifications.
+
+A check whose match leads to an allow keeps the OS's own compare (`os.path.normcase`): the boundary containment, the `~/.claude/` user-data allowance, and the agent's own shared_state partitions. A case variant can therefore only be blocked more, never allowed more. A case variant of the shared_state root is classified inside shared_state but never as the agent's own partition.
 
 | kind | paths |
 |------|-------|
@@ -157,5 +164,6 @@ The hooks folder is compared recursively, `_gc_auth/` included. `__pycache__/` i
 SemVer. Minor = a new kind, path or marker. Major = a change to who may write execution files (needs a `proposals/` entry).
 
 **Changes.**
+- **1.1.1** (P-0144): §1 case rule; a block-side match is case-insensitive on every OS, an allow-side match keeps the OS's own compare.
 - **1.1.0** (P-0143): per-agent pins (§6) pass a business agent's own execution file in §2 and §4 when its blob matches. Adds `pin-mismatch` and `allow-retired`; retires `execution_file_allow`.
 - **1.0.0** (P-0140, P-0141): initial version.

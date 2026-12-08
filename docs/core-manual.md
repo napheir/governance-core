@@ -571,6 +571,14 @@ pruned):
   projects (the hub) get no anchor. `doctor` warns when a multi-clone clone
   lacks it. This widening is safe only because identity is config-derived
   (P-0129 Phase A).
+- **Relative config paths** (P-0144, v0.56.2) — `shared_state_root` and
+  `install_root` may be relative to the clone, e.g.
+  `"shared_state_root": "../shared_state"`. Every reader joins a relative
+  value to the clone root: the hooks, proposal_lib, audit_proposals and the
+  installer (`governance_core.config.project_path`). One tracked config
+  therefore serves clones on several machines, and no command depends on the
+  current directory. No check reads `install_root` any more; doctor only
+  requires the key.
 - **Total constitution seed** — when `constitution/total.md` is absent,
   install renders `governance_core/default_config/constitution_total.md.template`
   (project name, ritual phrase, agent table; one summary + pointer per
@@ -1186,6 +1194,8 @@ Contract: `contracts/execution_files.md` §1.2. The user-global session-boundary
 - the two files `keybindings.json` and `hook-payload-debug.log`.
 
 Everything else there (agents, commands, skills, hooks, plugins, shell and session state, `CLAUDE.md`, output styles, `.credentials.json`) and `~/.claude.json` is blocked as CRITICAL, with or without `CLAUDE_BOUNDARY_OVERRIDE=1`. Reads stay allowed. The block reads `user-level Claude Code configuration (~/.claude/ outside its user data, P-0141)`.
+
+On every OS, the credential and configuration critical paths and "under `~/.claude/`" match regardless of case, because macOS volumes are case-insensitive too (P-0144, contract §1). The user-data allowance and the boundary itself keep the OS's own compare. So a differently cased spelling can only be blocked, never allowed. After a release that changes the guard, reinstall the user-global copy as described below.
 
 **The owner changes user-level configuration**, in a terminal or with a `!` prefix in Claude Code. A missing legitimate path is fixed by adding it to `USER_DATA_ALLOW` in `governance_core/tools/session-boundary-guard.py` and the contract table.
 
