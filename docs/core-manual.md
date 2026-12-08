@@ -1206,7 +1206,7 @@ cp governance_core/tools/session-boundary-guard.py ~/.claude/hooks/session-bound
 cmp governance_core/tools/session-boundary-guard.py ~/.claude/hooks/session-boundary-guard.py && echo same
 ```
 
-In a consumer project the source is `tools/session-boundary-guard.py`. `derive_session_boundary.py` sits next to it in `~/.claude/hooks/` and is copied the same way when it changes.
+In a consumer project the source is `tools/session-boundary-guard.py`. `derive_session_boundary.py` sits next to it in `~/.claude/hooks/` and is copied the same way when it changes. A new machine needs both files and the `~/.claude/settings.json` entry; see §21.
 
 ## 20. Owner approval signal (P-0142, v0.55.0)
 
@@ -1235,3 +1235,70 @@ Contract: `contracts/proposal_gate_schema.md` §4 (1.3.0). A proposal is approve
 - in multi-agent projects, the shared_state journal shows when each transition was written. An approval less than 120 s after its submit is flagged as probably made in the same turn. Single-agent projects have no journal, so this part is silent there.
 
 A WARN means the owner should confirm the approval; the audit changes nothing.
+
+## 21. New machine setup (P-0144, v0.57.0)
+
+How to bring an existing gc project up on another machine (Windows, macOS or Linux). Nothing personal moves with the project: each person uses their own git identity, gh login, Claude Code settings and memory, and their own authorization code.
+
+**1. A Python 3.11+ venv, first on PATH.** Every gc hook command is `python "<hook>"` (`installer.HOOK_PYTHON`). macOS ships only `python3`, at 3.9, which is too old for gc, and a shell alias does not reach hook processes. A venv provides `python` on every OS:
+
+```bash
+python3.13 -m venv ~/.venvs/gc        # any 3.11+; Windows: py -3.11 -m venv %USERPROFILE%\.venvs\gc
+~/.venvs/gc/bin/pip install governance-core   # plus the project's own requirements
+```
+
+- Put `~/.venvs/gc/bin` (Windows: `...\.venvs\gc\Scripts`) first on PATH in your shell profile, and start Claude Code from that shell. A Claude Code started from the desktop or a launcher may not read your profile's PATH.
+- The project's own tools may need more packages; install them into the same venv.
+- `governance-core doctor` prints `hook interpreter: python -> <path> (governance_core <version>)`. It prints a WARN when `python` is not on PATH, or when it names a Python without governance-core; in that second case the gc hooks that need the package skip their checks.
+
+**2. Clone and upgrade.** Clone the project repositories with the same directory layout as on the other machines. Then, in every clone:
+
+```bash
+governance-core upgrade --project-root <clone> --auth-code "$CODE"
+governance-core doctor --project-root <clone>
+```
+
+- The code is stored in the gitignored `.governance/auth_code`; a fresh clone has none. Ask the gc owner for a code for your project ("Issuing codes (maintainer side)" above). A project may hold several live codes, one per person or machine, and each can be revoked on its own.
+- `shared_state_root` and `install_root` may be relative, such as `../shared_state` (0.56.2); one tracked config then serves every machine.
+- `shared_state/` is not in git. Copy it from the old machine as it is, or start with it empty.
+
+**3. The user-global guard.** In a terminal, from a project root, copy both files and check them:
+
+```bash
+mkdir -p ~/.claude/hooks
+cp tools/session-boundary-guard.py tools/derive_session_boundary.py ~/.claude/hooks/
+cmp tools/session-boundary-guard.py ~/.claude/hooks/session-boundary-guard.py && echo same
+cmp tools/derive_session_boundary.py ~/.claude/hooks/derive_session_boundary.py && echo same
+```
+
+The guard imports `derive_session_boundary.py`; without it the guard prints `FATAL` and checks nothing. Then add the entry to `~/.claude/settings.json`. Name the venv's interpreter by its absolute path: this file belongs to one machine, so an absolute path is safe here, and `python3` could resolve to the system Python:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/Users/<you>/.venvs/gc/bin/python \"/Users/<you>/.claude/hooks/session-boundary-guard.py\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+On Windows the command is `C:/Users/<you>/.venvs/gc/Scripts/python.exe "C:/Users/<you>/.claude/hooks/session-boundary-guard.py"`. Merge the entry into an existing file; don't replace it. The guard files keep Python 3.9 grammar as a safety net (a test checks this): a guard that cannot parse exits non-2, and Claude Code then blocks nothing.
+
+**4. Check it.**
+- In a Claude Code session in the project, ask the agent to write a file outside the project, such as `~/Desktop/x.txt`. The guard must block it with a `[BOUNDARY GUARD]` message, not `FATAL`.
+- Run the project's test suite. On macOS and Linux, tests that only apply to Windows are skipped.
+
+**What to expect.**
+- The Claude Code scratchpad directory is outside the project boundary, so writes there are blocked. Pipe the output, or write under `artifacts/` instead.
+- Git Bash idioms such as `pwd -W` become plain `pwd`.
+- After a release that changes the guard, reinstall the user-global copy on every machine (§19).

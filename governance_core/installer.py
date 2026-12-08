@@ -1065,6 +1065,9 @@ def _install_commit_gates(project_root: Path) -> None:
 HOOKS_MANIFEST_REL = "hooks/hooks_manifest.json"
 MANAGED_MARKER = "governance-core"
 HOOK_COMMAND_TIMEOUT_SEC = 15
+# P-0144: every gc hook command names this interpreter (one name for every OS;
+# a venv provides it on Windows, macOS and Linux). doctor checks it resolves.
+HOOK_PYTHON = "python"
 
 
 def _load_hooks_manifest() -> dict[str, Any]:
@@ -1095,7 +1098,7 @@ def _build_hooks_block(manifest_hooks: dict[str, Any]) -> dict[str, Any]:
         group["hooks"] = [
             {
                 "type": "command",
-                "command": f'python "${{CLAUDE_PROJECT_DIR}}/.claude/hooks/{fn}"',
+                "command": f'{HOOK_PYTHON} "${{CLAUDE_PROJECT_DIR}}/.claude/hooks/{fn}"',
                 "timeout": HOOK_COMMAND_TIMEOUT_SEC,
             }
             for fn in by_key[(event, matcher)]
@@ -1576,6 +1579,54 @@ def _load_guard_common(project_root: Path):
     raise FileNotFoundError("no _guard_common.py in .claude/hooks/ or package")
 
 
+# P-0144 Phase 2: what doctor runs with the hook interpreter. A hook runs
+# `python <file>`, which puts the hook's own directory on sys.path, not the
+# cwd; the probe drops the cwd entry so a source checkout under the cwd cannot
+# stand in for the installed package.
+HOOK_PYTHON_PROBE = ("import sys; sys.path[:] = [p for p in sys.path "
+                     "if p not in ('', '.')]; import governance_core; "
+                     "sys.stdout.write(governance_core.__version__)")
+HOOK_PYTHON_PROBE_TIMEOUT_SEC = 30
+NEW_MACHINE_DOC = "core-manual section 21, New machine setup"
+
+
+def hook_python_finding() -> tuple[bool, str]:
+    """Check the interpreter every gc hook command names (P-0144 Phase 2).
+
+    Claude Code runs each gc hook as ``HOOK_PYTHON <hook>``. When that name is
+    not on PATH, no gc hook runs; when it names a Python without
+    governance_core, the hooks that need the package skip their checks (they
+    fail open by design, see runtime-import-discipline).
+
+    Returns:
+        ``(True, info)`` when the interpreter imports governance_core, else
+        ``(False, warning)``. The texts are ASCII log lines.
+    """
+    found = shutil.which(HOOK_PYTHON)
+    if found is None:
+        return False, (
+            f"no `{HOOK_PYTHON}` on PATH -- Claude Code runs every gc hook as "
+            f"`{HOOK_PYTHON} <hook>`, so none of them would run. Put a venv with "
+            f"governance-core first on PATH (it provides `{HOOK_PYTHON}` on every "
+            f"OS) and start Claude Code from that shell; see {NEW_MACHINE_DOC}")
+    try:
+        proc = subprocess.run(
+            [found, "-c", HOOK_PYTHON_PROBE], capture_output=True,
+            encoding="utf-8", errors="replace",
+            timeout=HOOK_PYTHON_PROBE_TIMEOUT_SEC)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, (f"`{HOOK_PYTHON}` ({found}) did not run: {exc} -- see "
+                       f"{NEW_MACHINE_DOC}")
+    if proc.returncode != 0:
+        return False, (
+            f"`{HOOK_PYTHON}` ({found}) cannot import governance_core -- the gc "
+            f"hooks that need the package skip their checks. Install "
+            f"governance-core into that Python, or put the venv that has it "
+            f"first on PATH; see {NEW_MACHINE_DOC}")
+    return True, (f"hook interpreter: `{HOOK_PYTHON}` -> {found} "
+                  f"(governance_core {proc.stdout.strip()})")
+
+
 def doctor(project_root: Path) -> int:
     project_root = project_root.resolve()
     cfg_path = project_root / CONFIG_REL
@@ -1744,6 +1795,13 @@ def doctor(project_root: Path) -> int:
                                               errors="replace"):
                 logger.warning("[doctor] %s is not governance-core's scope "
                                "gate; make sure it runs: %s", hook, command)
+    # P-0144 Phase 2: the hook commands name `python`; a new machine (often
+    # macOS, which ships only python3) may not resolve it. WARN only.
+    hook_python_ok, hook_python_text = hook_python_finding()
+    if hook_python_ok:
+        logger.info("[doctor] %s", hook_python_text)
+    else:
+        logger.warning("[doctor] %s", hook_python_text)
     tracked_runtime = _tracked_runtime_files(project_root)
     if tracked_runtime:
         logger.info("[doctor] note: runtime files still tracked by git (now "

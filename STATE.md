@@ -17,6 +17,33 @@ an initial copy; `rotate_state.py` ships in `tools/`).
 - 改动摘要 / 涉及文件 / 关键决策 / 测试结果
 -->
 
+### 2026-12-08 — P-0144 第 2 阶段：doctor 检查 hook 用的 python + 新机器装机说明（0.57.0，本地提交）
+
+- **起因**：deva-vani core（agent-core-d3）转来新成员的 Mac 装机记录（同伴报告）。
+  - Mac 上的第 1 阶段原样结果：版本 0.56.2；两个守卫文件 cmp 一致；pytest 986 passed、9 skipped、0 failed。
+  - Mac 用专门的 venv（`~/.venvs/gc`，Python 3.13）。用户级守卫接的是 `python3`，在系统自带的 3.9.6 下也能正常工作。
+- **发现**：gc 要求 Python 3.11 及以上，但 `python3` 可能落到系统的 3.9。守卫源码以后一旦用上 3.10 以上的语法，在 3.9 下就会崩溃。崩溃时退出码不是 2，Claude Code 不会拦截，守卫等于没装。
+  - 已建议对方 owner 把守卫改接到 venv 解释器的绝对路径，并重做 `~/Desktop` 写入测试。
+- **installer**：
+  - 新增常量 `HOOK_PYTHON = "python"`，hook 命令和 doctor 用的都是它。
+  - 新增 `hook_python_finding()`：用 `shutil.which` 找 `python`，再用它导入 governance_core。
+    - 导入前先从 `sys.path` 里去掉当前目录。hook 运行时看不到当前目录，否则当前目录下的源码副本会让检查失真。
+  - doctor 的结果：正常时 INFO 打出解释器路径和版本；找不到 python、跑不起来或导入失败时打 WARN。退出码不变。
+- **文档**：
+  - core-manual 新增 §21 "New machine setup"：venv 放在 PATH 最前；带 `--auth-code` 跑 upgrade；相对路径；shared_state 怎么带过去；两个守卫文件；`~/.claude/settings.json` 里用解释器的绝对路径；`~/Desktop` 现场检查；scratchpad 在边界外。
+  - §19 加了指向 §21 的说明。
+- **测试**：
+  - `test_platform_portability.py` 新增 7 个，共 25 个。
+  - 校准：
+    - 有坏的源码副本在当前目录时，不去掉当前目录的探针返回 rc 1，交付版本返回 rc 0；
+    - HEAD 上没有这个检查；
+    - 3.9 语法检查能拦 `match`，拦不住带括号的 `with`（`feature_version` 只是尽力而为），所以它只是绊线。
+  - 现场：hub 上的 doctor 正常打出解释器；把 PATH 限制成只有系统目录时，打出 WARN，退出码 0。
+  - boundary 85/85，command-guard 42/42，知识库正常。
+- **待办**：
+  - 第 2 阶段的收尾条件：deva-vani 新成员对照 §21 复核他们在 Mac 上的过程（还有两项没填）；
+  - 发布 0.57.0 要 owner 确认。
+
 ### 2026-12-08 — P-0144 第 1 阶段：deva-vani 的 Mac 已装上 0.56.2
 
 - deva-vani core（agent-core-37）问到 `derive_session_boundary.py`。
@@ -42,27 +69,3 @@ an initial copy; `rotate_state.py` ships in `tools/`).
   - owner 用 `!` 在本机重新安装用户全局守卫，我核对并做现场检查；
   - 通知 deva-vani core：Mac 装 0.56.2，config 可以改成相对路径 `../shared_state` 并提交；
   - P-0144 第 1 阶段的收尾条件是 deva-vani 的 Mac 装上；第 2–4 阶段之后再做。
-
-### 2026-12-08 — P-0144 第 1 阶段：macOS 上的路径大小写处理 + config 相对路径（0.56.2，本地提交）
-
-- owner 说"批准 P-0144"，OQ1–OQ5 全部按默认。
-- owner 已在本会话签发 deva-vani 的 Mac 授权码，已告诉 deva-vani core 如何在 Mac 上安装。
-- **规则**：凡是会导致拦截的路径判断，所有系统上都不区分大小写；凡是会导致放行的判断，仍按系统自己的方式比较。所以换大小写写法只会被多拦，不会被多放。
-  - session-boundary-guard：凭据和 Claude 配置这类关键路径、以及判断"是否在 `~/.claude/` 下"，都不区分大小写。
-    - 例外：Windows 系统目录保持精确比较，否则项目里叫 `windows/` 的目录也会被拦。
-    - 只是大小写不同才匹配上的路径，一律按 CRITICAL 拦，不会被当成用户数据放行。
-  - `_guard_common`：
-    - 判断"只许程序写的文件"和"别人的分区"时，都不区分大小写；
-    - shared_state 根目录只是换了大小写时，永远不判成"自己的分区"；
-    - 判断执行文件时不区分大小写；
-    - "系统自己的比较方式"改为按 `os.path.normcase` 的实际行为来决定。
-- **config 相对路径**：新增 `config.project_path`。`load_config` 和安装器的边界检查都按 clone 根目录来解析相对路径，同一份 config 两台机器都能用。
-- **文档**：契约 `execution_files.md` 升到 1.1.1（§1 大小写规则）；core-manual 补了相对路径和大小写的说明；版本号 0.56.2。
-- **测试**：
-  - 新增 `test_platform_portability.py` 18 个；boundary 脚本新增第 79–85 号用例。测试通过替换 `normcase` 和 `realpath` 来模拟 macOS。
-  - 校准：boundary 第 79–82 号在 HEAD 上失败（rc 0，override 放行了），第 83–85 号两边都通过；pytest 18 个里 11 个在 HEAD 上失败。
-  - 全套 877 个通过，command-guard 42/42，boundary 85/85，doctor 正常，wheel 检查通过。
-- **待办**：
-  - 发布 0.56.2 要 owner 确认；
-  - 发布后 owner 用 `!` 重新安装用户全局守卫，我做现场检查；
-  - 之前因为含有漏洞细节而没推送的本地提交，随这次发布一起推送。

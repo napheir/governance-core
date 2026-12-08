@@ -12,15 +12,23 @@ the project root (governance_core.config.project_path), the same rule as the
 hooks' _guard_common.shared_state_root, so one tracked config serves clones
 on several machines and nothing depends on the current working directory.
 
+Phase 2: every gc hook command names `python` (installer.HOOK_PYTHON); doctor
+WARNs when it is not on PATH or cannot import governance_core. The user-level
+guard may run under macOS's python3 3.9, so its two files keep 3.9 grammar.
+
 Run from repo root:
     python -m pytest tools/test_platform_portability.py -q
 """
 from __future__ import annotations
 
+import ast
 import importlib.util
 import json
+import logging
 import os
 import posixpath
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -182,3 +190,102 @@ def test_boundary_anchor_wanted_with_a_relative_root(tmp_path: Path,
     monkeypatch.chdir(tmp_path)  # a CWD where "../shared_state" points elsewhere
     cfg = json.loads((p["clone"] / ".governance" / "config.json").read_text(encoding="utf-8"))
     assert installer._boundary_anchor_wanted(p["clone"], cfg) is True
+
+
+# --- Phase 2: the hook interpreter ------------------------------------------------
+
+def _which_without_hook_python(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_which = installer.shutil.which
+    monkeypatch.setattr(installer.shutil, "which",
+                        lambda name, *a, **k: None if name == installer.HOOK_PYTHON
+                        else real_which(name, *a, **k))
+
+
+def _which_hook_python_is(monkeypatch: pytest.MonkeyPatch, path: str) -> None:
+    real_which = installer.shutil.which
+    monkeypatch.setattr(installer.shutil, "which",
+                        lambda name, *a, **k: path if name == installer.HOOK_PYTHON
+                        else real_which(name, *a, **k))
+
+
+def test_missing_hook_python_warns(monkeypatch: pytest.MonkeyPatch) -> None:
+    _which_without_hook_python(monkeypatch)
+    ok, text = installer.hook_python_finding()
+    assert not ok
+    assert f"no `{installer.HOOK_PYTHON}` on PATH" in text
+    assert installer.NEW_MACHINE_DOC in text
+
+
+def test_hook_python_with_the_package_reports_its_version(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    import governance_core
+    _which_hook_python_is(monkeypatch, sys.executable)
+    ok, text = installer.hook_python_finding()
+    assert ok, text
+    assert sys.executable in text and governance_core.__version__ in text
+
+
+def test_hook_python_without_the_package_warns(monkeypatch: pytest.MonkeyPatch) -> None:
+    _which_hook_python_is(monkeypatch, sys.executable)
+    monkeypatch.setattr(installer, "HOOK_PYTHON_PROBE",
+                        installer.HOOK_PYTHON_PROBE.replace(
+                            "import governance_core;",
+                            "import governance_core_absent_p0144 as governance_core;"))
+    ok, text = installer.hook_python_finding()
+    assert not ok
+    assert "cannot import governance_core" in text
+
+
+def test_probe_ignores_a_package_copy_in_the_cwd(tmp_path: Path,
+                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    """A hook does not see the cwd, so a cwd copy must not decide the result."""
+    fake = tmp_path / "governance_core"
+    fake.mkdir()
+    (fake / "__init__.py").write_text("raise ImportError('cwd copy')\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    _which_hook_python_is(monkeypatch, sys.executable)
+    ok, text = installer.hook_python_finding()
+    assert ok, text
+
+
+@pytest.fixture
+def stub_verify(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stub only the signature check (the code here is not signed)."""
+    monkeypatch.setattr(installer.codec, "verify_auth_code",
+                        lambda code, key: {"consumer_id": "test-consumer"})
+
+
+def test_installed_hooks_use_hook_python_and_doctor_warns_without_it(
+        tmp_path: Path, stub_verify, monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture) -> None:
+    clone = tmp_path / "proj" / "agent-core"
+    clone.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", "-b", "master", str(clone)], check=True)
+    assert installer.install(clone, config_overrides={
+        "project_name": "proj", "core_agent_name": "core",
+        "agents": [{"name": "core", "branch": "master", "clone_dir": "agent-core"}],
+        "shared_state_root": "../shared_state",
+    }, auth_code="stub", accept_candidate_uplink=True) == 0
+    settings = json.loads((clone / ".claude" / "settings.local.json").read_text(
+        encoding="utf-8"))
+    commands = [h["command"] for groups in settings["hooks"].values()
+                for g in groups for h in g["hooks"]]
+    assert commands and all(c.startswith(installer.HOOK_PYTHON + " ") for c in commands)
+    _which_without_hook_python(monkeypatch)
+    caplog.set_level(logging.WARNING)
+    assert installer.doctor(clone) == 0  # WARN only
+    assert f"no `{installer.HOOK_PYTHON}` on PATH" in caplog.text
+
+
+# --- Phase 2: the user-level guard under an older python3 -------------------------
+
+@pytest.mark.parametrize("name", ["session-boundary-guard.py", "derive_session_boundary.py"])
+def test_user_level_guard_parses_under_python_39(name: str) -> None:
+    """macOS ships python3 3.9; a guard that fails to parse there exits non-2
+    and blocks nothing, so the user-level guard files keep 3.9 grammar.
+
+    feature_version is best effort: it rejects `match` but not every 3.10+
+    form (parenthesized context managers pass), so it is a tripwire, not a
+    3.9 run."""
+    source = (_HERE / name).read_text(encoding="utf-8")
+    ast.parse(source, filename=name, feature_version=(3, 9))
