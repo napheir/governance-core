@@ -17,6 +17,17 @@ an initial copy; `rotate_state.py` ships in `tools/`).
 - 改动摘要 / 涉及文件 / 关键决策 / 测试结果
 -->
 
+### 2026-12-09 — 吊销 deva-vani 的两份旧码；本机守卫重装已核实
+
+- #151：两台机器的八个 clone 都已换上带 holder 的新码。对方请求吊销两份旧码（都没有 holder），owner 同意。
+  - 吊销前核对：Mac 旧码的指纹与留存的码算出来的一致；本机四个 clone 用的都是新码；两份新码都不在吊销范围内。
+  - `revoke_consumer.py` 按码吊销两条（`dc2c618a…`、`f142af01…`），consumer 本身仍然有效。核对 feed：两份旧码判为已吊销，两份新码有效，consumer 整体没有被吊销。
+  - 只推送这一个提交。为了不把尚未发布的 0.58.1 修复一起推上去，先把修复停到一个分支、把 master 退回 origin/master。这一步触发了 repo-health 警报，由 owner 清除。之后修复用 cherry-pick 放回本地 master 顶上（sha 会变，仍不推送）。
+- 本机用户级守卫已由 owner 重装：两个文件与包源 cmp 一致；实测写桌面被拦（BLOCKED，不是 FATAL）。P-0144 第 1 阶段的收尾条件全部满足。
+- **待办**：
+  - 删掉 `artifacts/` 里的三份 .code，等 owner 点头；
+  - 0.58.1 等 P-0145 全部完成后一起发布。
+
 ### 2026-12-09 — #151 后端评审的 6 个问题；同步契约 1.0.1；0.58.1 修复（本地提交）
 
 - deva-vani 的 Mac 使用者（s）对照契约核对了他们的设计（私网 HTTP 服务、带过期的租约、整体推送、按基线 sha 校验），提了 6 个问题。逐条对照代码核实后回复：
@@ -44,33 +55,6 @@ an initial copy; `rotate_state.py` ships in `tools/`).
   - owner 交接两份码，然后删掉 `artifacts/` 里的三个 .code 文件；
   - 两台机器都换上新码后，逐个吊销旧码；
   - 第 3 阶段等 deva-vani 实地测试的报告。
-
-### 2026-12-09 — P-0145 第 1、2 阶段：认人、批准角色、同步接口（0.58.0）
-
-- **认人**：
-  - 新增 `governance_core/people.py`，按授权码里的 holder 认人。写记录时只解码不验签：验一次签要约 0.9 秒，太慢，而 auth-guard 每次工具调用都会验码。批准和 doctor 时完整验签。
-  - `issue_auth_code.py` 加 `--holder`。
-- **批准**：在批准信号检查之后核对批准人的角色。State Log 记成 `by <agent> (<person>)`；日志带上 person，按人分文件。
-- **审计**：撤掉 Check 12（包里写死的 handle 一并去掉），新增 Check 24。doctor 打出人和同步后端两行。
-- **同步**：新增 `governance_core/shared_sync.py`。
-  - proposal_lib 的各个修改操作和 `notices.py ack` 都按"锁、拉、改、推"执行，推送被拒时把本地文件恢复原样。
-  - 记日志的 hook 推送失败不阻断；SessionStart 先拉取。
-  - 不配置后端时什么都不做。
-- **和批准文本的出入**（已写进提案的 As-built）：
-  - 日志按人分文件，否则两台机器的哈希链会分叉；
-  - 记录不验签；
-  - 同步模块不算执行文件；
-  - 公开的签发登记里不记 holder；
-  - 同步模块路径必须在项目内。
-- **测试**：
-  - 新增 `test_person_roles.py` 38 个、`test_shared_state_sync.py` 15 个，`test_auth_codec.py` 加 3 个（其中一个用 v0.57.0 的 codec 验证带 holder 的码）。
-  - 校准：同一个越权批准，HEAD 上通过、新代码拒绝（`artifacts/p0145/calibrate_roles.py`）。不配同步时两台机器分到相同的 id。
-  - wheel 里新文件齐全，`maintainer/` 没有混进去。
-- 文档：core-manual §22。版本号 0.58.0。
-- **待办**：
-  - 发布 0.58.0 要 owner 确认；
-  - 给 deva-vani 的两个人按席位重签带 holder 的码；
-  - 第 3 阶段等 deva-vani 实地测试。
 
 ### 2026-12-08 — #151 多人多机协同：P-0145 起草并提交评审
 

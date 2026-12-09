@@ -1,6 +1,18 @@
 {
   "revoked": [
     {
+      "code_sha256": "dc2c618aa77b6c85554a1f8c172a2f73e90fc362e470b1fb2ff48bad51e2d0dc",
+      "consumer_id": "deva-vani",
+      "reason": "replaced by a per-person code (P-0145)",
+      "revoked_on": "2026-12-09"
+    },
+    {
+      "code_sha256": "f142af013ab64efa9465655f4b847f01f109f48ef73dce68d7d395574fc2ab99",
+      "consumer_id": "deva-vani",
+      "reason": "replaced by a per-person code (P-0145)",
+      "revoked_on": "2026-12-09"
+    },
+    {
       "code_sha256": "99411b5a8bdb63ba8171ff1a5357b0a61ff61d666189af2ce7e61bc0e2140b65",
       "consumer_id": "governance-core",
       "reason": "hub code exposed in public git history (P-0132)",
@@ -8,5 +20,5 @@
     }
   ],
   "schema": 1,
-  "updated": "2026-11-06T02:05:47Z"
+  "updated": "2026-12-09T04:32:30Z"
 }
