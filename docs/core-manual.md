@@ -1346,6 +1346,6 @@ python maintainer/issue_auth_code.py --consumer-id <project> --holder dv-2 --out
 ```
 
 - Keep the module where only core may change it.
-- Every proposal change and notice ack runs as lock, pull, change, push. A failed pull changes nothing; a refused push puts the files back. Either way the command fails with the reason.
+- Every proposal change and notice ack runs as lock, pull, change, push. A failed lock or pull changes nothing (0.58.1); a refused push puts the files back. Either way the command fails with the reason.
 - Edits of partition files are pushed by the journal hooks, fail-open. SessionStart pulls first; if that fails, the session says it reads the local copy.
 - doctor prints `shared_state sync: Backend from tools/shared_state_backend.py`, or a WARN when the backend does not load.

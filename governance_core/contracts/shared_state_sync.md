@@ -1,6 +1,6 @@
 # Contract: shared_state sync points
 
-**Version**: 1.0.0
+**Version**: 1.0.1
 **Status**: active
 **Owner**: core
 **Consumers**:
@@ -34,8 +34,8 @@ Several people may run a project's agents on several machines (P-0145, `shared_s
 
 | method | must |
 |--------|------|
-| `pull() -> None` | Bring the local copy up to date with the shared store, as one consistent snapshot. Never overwrite a local file whose local change has not been pushed; raise instead. |
-| `lock(op: str, actor: dict)` | Return a context manager that is exclusive across all machines. gc holds it from before `pull` until after `push`. |
+| `pull() -> None` | Bring the local copy up to date with the shared store, as one consistent snapshot. Never overwrite a local file whose local change has not been pushed. It may first publish such a change (one a failed hook push left behind) when the store still holds the base it was made on; raise only on a real conflict. |
+| `lock(op: str, actor: dict)` | Return a context manager that is exclusive across all machines. gc holds it from before `pull` until after `push`. If it raises, the command fails with nothing changed. |
 | `push(paths: list[str], actor: dict) -> None` | Publish each shared_state path (relative, `/`-separated): a present file by its bytes, an absent one as a deletion. Raise to refuse, e.g. when the server's own check by person and path fails. |
 
 - **`actor`** is `{"agent": <name>, "person": <name or None>}`. `person` is None without config `people`.
@@ -47,7 +47,15 @@ Several people may run a project's agents on several machines (P-0145, `shared_s
   
   Data that belongs to one machine may stay out.
 - **Never carry** `*.lock` and `*.tmp`. Nothing outside the shared_state root is ever passed to the backend; the clone's last-seen manifest and pending captures stay clone-local.
-- **Authentication** is the backend's own. It may read the clone's `.governance/auth_code` and verify it with `governance_core.auth.codec.verify_auth_code(code, codec.load_bundled_public_key())` to learn the `holder`. gc stores no backend credential.
+- **Authentication** is the backend's own. gc stores no backend credential.
+  - **Never send the code anywhere.** It is a credential: whoever receives it can use it. Identify callers by the server's own means, such as a private network's node identity mapped to a person.
+  - The backend may read the holder locally to check `actor.person`: decode it with `codec.decode_payload`, or verify it with `codec.verify_auth_code(code, codec.load_bundled_public_key())`, which takes about a second.
+  - gc fills `actor.person` from the holder without verifying the signature. It is `unknown` when the code names no listed person.
+- **Lock order.** gc takes `lock` before any local file lock and never while holding one. Hooks and the SessionStart pull never take it.
+- **How long gc holds `lock`.** Your `pull`, then gc's local work, then your `push`.
+  - The local work normally takes milliseconds and never waits for a person.
+  - Worst case, it waits up to 10 s for the proposal ledger lock and 10 s for the journal lock. A move to `implemented` also runs two git calls of up to 5 s each. In total that is about 30 s.
+  - A lease of 60 s plus your own pull and push time covers it; otherwise renew the lease.
 
 ## 3. When gc calls the backend
 
@@ -60,6 +68,17 @@ Several people may run a project's agents on several machines (P-0145, `shared_s
 - **What changed.** Each gc writer calls `shared_sync.note_write(path)` before it changes a file. The paths whose bytes differ afterwards are pushed, plus any file a hook names explicitly (a tool already changed it).
 - **Ids stay unique.** `create` allocates the next id inside `lock`, after `pull`, so the ledger is current. This holds as long as `lock` is exclusive across machines.
 - **Journals do not conflict.** Each person appends to their own journal (`shared_state_ownership.md` §4), so machines never append to the same file.
+- **Journals only grow.** gc only appends to a journal file, with two exceptions:
+  - at 5 MB, rotation renames the file and starts a new one;
+  - a local restore after a refused push cuts the file back to what the store already holds.
+  
+  A backend may therefore send only the appended suffix when the new bytes start with the stored ones.
+- **Hook pushes run without `lock`.** A server may accept them with its own base check or refuse them. A refused one is published later, for example by the next `pull`.
+- **A machine that joins with an older copy.** Replace the copy with a full pull, but keep each clone's `.governance/state_seen.json`.
+  - The first SessionStart then checks the gap. Changes the journals explain are not reported again: their notices were written when the change was made and arrive with the pull.
+  - Only changes no journal explains become actor-unknown alerts. These include writes a clone made to the old copy.
+  - Resetting `state_seen.json` would turn that scan into a first run that accepts everything silently.
+  - Leftover `.governance/pending_writes/` files are harmless: they are keyed by tool call and pruned after 24 h. Delete them only while no session runs.
 - **Known limits.**
   - SessionStart hooks run in parallel. The proposal list (`session-context.py`) may show the copy from before the pull.
   - Hooks push without the lock. Two machines can push the same file outside a transaction only for a person's own partition files and the notices of their own SessionStart; the backend decides how to merge such a race.
@@ -85,4 +104,5 @@ SemVer. Minor = a new optional method or field. Major = a change to an existing 
 
 | version | change |
 |---------|--------|
+| 1.0.1 | Answers to the first backend review (#151), in 0.58.1. A failed `lock` fails the command with nothing changed (before 0.58.1 it surfaced unwrapped, still with nothing changed). `pull` may publish changes a failed hook push left behind. Spelled out: never send the code; lock order and how long gc holds the lock; journals only grow; hook pushes run without the lock; a machine joining with an older copy. |
 | 1.0.0 | First version (0.58.0, P-0145). |
