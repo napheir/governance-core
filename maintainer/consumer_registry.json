@@ -14,10 +14,10 @@
       "consumer_id": "deva-vani",
       "status": "active",
       "first_issued": "2026-11-05",
-      "last_issued": "2026-12-08",
-      "expiry": "2027-12-08",
+      "last_issued": "2026-12-09",
+      "expiry": "2027-12-09",
       "note": "",
-      "recorded_at": "2026-12-08T04:24:46Z"
+      "recorded_at": "2026-12-09T02:08:47Z"
     },
     {
       "consumer_id": "governance-core",
