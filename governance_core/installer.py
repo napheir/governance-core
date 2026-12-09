@@ -1590,6 +1590,33 @@ HOOK_PYTHON_PROBE_TIMEOUT_SEC = 30
 NEW_MACHINE_DOC = "core-manual section 21, New machine setup"
 
 
+def collaboration_findings(project_root: Path, cfg: dict) -> list[tuple[bool, str]]:
+    """(ok, text) doctor lines for config `people` and `shared_state_sync` (P-0145).
+
+    Nothing without either key. With `people`: this clone's person from the
+    authorization code's holder, or why it is unknown. With
+    `shared_state_sync`: the backend class, or why it does not load.
+    """
+    from governance_core import people, shared_sync
+    out: list[tuple[bool, str]] = []
+    try:
+        roster = people.load_people(cfg)
+        if roster is not None:
+            person = people.resolve_person(project_root, roster)
+            out.append((True, f"person: {people.describe(roster, person)}"))
+    except people.PeopleError as exc:
+        out.append((False, f"person unknown, so this clone cannot approve: {exc}"))
+    if shared_sync.SYNC_KEY in cfg:
+        try:
+            backend = shared_sync.load_sync(project_root)
+            out.append((True, f"shared_state sync: {type(backend).__name__} "
+                              f"from {cfg[shared_sync.SYNC_KEY]['module']}"))
+        except Exception as exc:  # noqa: BLE001 - report any load failure
+            out.append((False, f"shared_state sync backend does not load: {exc} "
+                               f"(contracts/shared_state_sync.md)"))
+    return out
+
+
 def hook_python_finding() -> tuple[bool, str]:
     """Check the interpreter every gc hook command names (P-0144 Phase 2).
 
@@ -1802,6 +1829,13 @@ def doctor(project_root: Path) -> int:
         logger.info("[doctor] %s", hook_python_text)
     else:
         logger.warning("[doctor] %s", hook_python_text)
+    # P-0145: who this clone acts as, and the shared_state sync backend. WARN
+    # only: an unresolved person can still work, it just cannot approve.
+    for ok, text in collaboration_findings(project_root, cfg):
+        if ok:
+            logger.info("[doctor] %s", text)
+        else:
+            logger.warning("[doctor] %s", text)
     tracked_runtime = _tracked_runtime_files(project_root)
     if tracked_runtime:
         logger.info("[doctor] note: runtime files still tracked by git (now "

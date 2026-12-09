@@ -20,7 +20,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from governance_core import ownership
+from governance_core import ownership, shared_sync
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -85,8 +85,11 @@ def main(argv=None) -> int:
                          f"the core agent; this clone is {me}\n")
         return 1
     try:
-        ownership.ack_notice(shared, agent, args.id, me)
-    except ownership.OwnershipError as exc:
+        # P-0145: with a sync backend the ack runs on the latest copy and is
+        # published (contracts/shared_state_sync.md).
+        with shared_sync.transaction(root, "ack"):
+            ownership.ack_notice(shared, agent, args.id, me)
+    except (ownership.OwnershipError, shared_sync.SyncError) as exc:
         sys.stderr.write(f"[FAIL] {exc}\n")
         return 1
     _out(f"[OK] acked {args.id} for {agent} (by {me})")

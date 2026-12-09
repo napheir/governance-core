@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as _dt
+import functools
 import json
 import os
 import re
@@ -47,6 +48,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 # (the `governance-core` console script lives in it), so this import resolves
 # from both the package source tree and any installed project's tools/ copy.
 from governance_core.config import load_proposals_config
+from governance_core import shared_sync
 
 
 # ---------------------------------------------------------------------------
@@ -159,11 +161,12 @@ def _core_agent() -> str:
 
 
 def _require_owner_or_core(fm: dict, proposal_id: str, op: str) -> str:
-    """Return the calling agent if it owns the proposal or is the core agent.
+    """Return the caller's State Log label if it owns the proposal or is core.
 
     The owner is the frontmatter `agent`; the caller is this clone's
     config-derived identity. Anyone else gets PermissionError (P-0135,
-    contracts/shared_state_ownership.md §3).
+    contracts/shared_state_ownership.md §3). The label is the agent, plus
+    the person when the project lists people (P-0145).
     """
     caller = detect_agent()
     owner = fm["agent"] if "agent" in fm else ""
@@ -172,7 +175,59 @@ def _require_owner_or_core(fm: dict, proposal_id: str, op: str) -> str:
             f"{op} {proposal_id}: the proposal belongs to {owner!r} and this "
             f"clone is {caller!r}. Only the owner or the core agent may change "
             f"it (P-0135); ask {owner!r} to do it, or hand it to core.")
-    return caller
+    return _actor_label(caller)
+
+
+def _project_cfg() -> dict:
+    """This project's raw .governance/config.json."""
+    from governance_core.config import load_config
+    return load_config(REPO_ROOT).raw
+
+
+def _actor_label(agent: str) -> str:
+    """`agent`, or `agent (person)` when the project lists people (P-0145)."""
+    from governance_core import people
+    person = people.current_person(REPO_ROOT, _project_cfg())
+    return agent if person is None else f"{agent} ({person})"
+
+
+def _require_approver(fm: dict, body: str, proposal_id: str) -> None:
+    """Refuse an approve by a person whose role does not cover the proposal.
+
+    No-op without config `people`. Otherwise this clone's code must name a
+    listed person (holder) and people.may_approve must allow them (P-0145,
+    contracts/proposal_gate_schema.md section 4).
+    """
+    from governance_core import people
+    roster = people.load_people(_project_cfg())
+    if roster is None:
+        return
+    try:
+        person = people.resolve_person(REPO_ROOT, roster)
+    except people.PeopleError as exc:
+        raise PermissionError(f"Cannot approve {proposal_id}: {exc}") from None
+    ok, reason = people.may_approve(roster, person, fm,
+                                    _extract_scope_file_tokens(body))
+    if not ok:
+        raise PermissionError(
+            f"Cannot approve {proposal_id}: {person} may not approve it -- "
+            f"{reason} (P-0145, contracts/proposal_gate_schema.md section 4).")
+
+
+def _synced(op: str):
+    """Run a mutation inside a shared_state sync transaction (P-0145).
+
+    Without config `shared_state_sync` the function just runs. With it the
+    backend locks, pulls, and after the function publishes what changed;
+    a refused publish undoes the change (contracts/shared_state_sync.md).
+    """
+    def wrap(fn):
+        @functools.wraps(fn)
+        def run(*args, **kwargs):
+            with shared_sync.transaction(REPO_ROOT, op):
+                return fn(*args, **kwargs)
+        return run
+    return wrap
 
 
 # ---------------------------------------------------------------------------
@@ -265,6 +320,7 @@ def serialize_frontmatter(fm: dict) -> str:
 
 def write_atomic(path: Path, content: str) -> None:
     """Write file atomically: write to tmp + os.replace()."""
+    shared_sync.note_write(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(content, encoding="utf-8")
@@ -1480,6 +1536,7 @@ def run_proposal(proposal_id: str, execute: bool = False) -> dict:
 # create_proposal: allocate-id + scaffold write under filelock
 # ---------------------------------------------------------------------------
 
+@_synced("create")
 def create_proposal(slug: str, title: str, agent: Optional[str] = None,
                     orchestration: Optional[str] = None) -> Path:
     """Create new v2 proposal. Returns the absolute file path.
@@ -1538,6 +1595,7 @@ def create_proposal(slug: str, title: str, agent: Optional[str] = None,
 # transition: atomic frontmatter + State Log update
 # ---------------------------------------------------------------------------
 
+@_synced("transition")
 def transition_proposal(
     proposal_id: str,
     new_status: str,
@@ -1599,6 +1657,8 @@ def transition_proposal(
                     f"message in this turn counts; ask them, then quote it "
                     f"verbatim (contracts/proposal_gate_schema.md section 4)."
                 )
+            # P-0145: with config `people`, the approver's role must cover it.
+            _require_approver(fm, body, proposal_id)
 
         today = _today()
         fm["status"] = new_status
@@ -1743,6 +1803,7 @@ def _proposal_id_exists(proposal_id: str) -> bool:
                if isinstance(e, dict) and "id" in e)
 
 
+@_synced("link")
 def link_proposal(proposal_id: str, related: list[str]) -> tuple[Path, list[str]]:
     """Add `related` cross-references to a proposal's frontmatter (P-0128).
 
@@ -1824,6 +1885,7 @@ def validate_handoff_target(proposal_id: str, target: str) -> None:
             f"must target another agent")
 
 
+@_synced("handoff")
 def set_handoff_to(proposal_id: str, target: str | None) -> tuple[Path, bool]:
     """Set (or, with target=None, clear) a proposal's `handoff_to` (P-0128 B).
 
@@ -1866,6 +1928,7 @@ def set_handoff_to(proposal_id: str, target: str | None) -> tuple[Path, bool]:
     return path, True
 
 
+@_synced("orchestrate")
 def set_orchestration(proposal_id: str, value: str | None) -> tuple[Path, bool]:
     """Set (value="workflow") or clear (None) a draft's `orchestration` (P-0134).
 
@@ -1946,6 +2009,7 @@ def _write_snapshot(proposal_id: str, status: str, src_path: Path) -> None:
 # Archive: move terminal in-flight to _archive/<YYYY>/
 # ---------------------------------------------------------------------------
 
+@_synced("archive")
 def archive_proposal(proposal_id: str, force_agent: bool = False) -> tuple[Path, Path]:
     """Move terminal proposal from in-flight to _archive/<YYYY>/.
 
@@ -2004,6 +2068,7 @@ def archive_proposal(proposal_id: str, force_agent: bool = False) -> tuple[Path,
         content = path.read_text(encoding="utf-8")
         before = _file_sha(path)
         write_atomic(dst, content)
+        shared_sync.note_write(path)
         path.unlink()
         _record_write("archive", path, before)
     return path, dst
@@ -2210,6 +2275,7 @@ def _cmd_archive(args):
     return 0
 
 
+@_synced("migrate-ledger")
 def _cmd_migrate_ledger(args):
     """Initialize / rebuild the ID ledger by scanning all proposal files.
 

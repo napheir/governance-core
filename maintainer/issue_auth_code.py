@@ -66,6 +66,10 @@ def main() -> int:
     parser.add_argument("--max-offline-days", type=int,
                         default=DEFAULT_MAX_OFFLINE_DAYS,
                         help="offline grace bound in days")
+    parser.add_argument("--holder", default=None,
+                        help="person label for a multi-person project "
+                             "(P-0145), e.g. dv-2; never an account handle "
+                             "or a real name")
     parser.add_argument("--out", type=Path, default=None,
                         help="write the code to this file instead of "
                              "printing it (keep the file out of git)")
@@ -90,7 +94,7 @@ def main() -> int:
     payload = codec.canonical_payload(
         args.consumer_id, issued, expiry, schema=codec.CURRENT_SCHEMA,
         revocation_feed_url=args.revocation_feed_url,
-        max_offline_days=args.max_offline_days)
+        max_offline_days=args.max_offline_days, holder=args.holder)
     code = codec.make_auth_code(payload, seed)
 
     # Record the issuance in the consumer registry (P-0065 Phase 5).
@@ -102,6 +106,8 @@ def main() -> int:
                 issued, expiry)
     logger.info("[OK] revocation_feed_url=%s max_offline_days=%d",
                 args.revocation_feed_url, args.max_offline_days)
+    if args.holder is not None:
+        logger.info("[OK] holder=%s", args.holder)
     logger.info("[OK] consumer recorded in %s", REGISTRY_PATH.name)
     logger.info("[OK] fingerprint %s", codec.code_fingerprint(code))
     if args.out is not None:

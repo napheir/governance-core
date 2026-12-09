@@ -1308,3 +1308,44 @@ On Windows the command is `C:/Users/<you>/.venvs/gc/Scripts/python.exe "C:/Users
 - Other blocks that are working as intended: constitutional-review on `print(` in a script, command-guard on piping into a shell (`| sh -c`), and the repo-health alarm after rewriting commits (rebase, amend).
 - Git Bash idioms such as `pwd -W` become plain `pwd`.
 - After a release that changes the guard, reinstall the user-global copy on every machine (§19).
+
+## 22. Several people, several machines (P-0145, v0.58.0)
+
+Contracts: `contracts/shared_state_ownership.md` §3.1 (1.5.0), `contracts/shared_state_sync.md` (1.0.0), `contracts/proposal_gate_schema.md` §4 (1.4.0), `contracts/authorization_schema.md` §1.1 (1.1.0). Without the two config keys below nothing changes.
+
+**1. Name each person in their code.** The gc owner issues every person their own code with a label:
+
+```bash
+python maintainer/issue_auth_code.py --consumer-id <project> --holder dv-2 --out artifacts/<project>-dv-2.code
+```
+
+- The label matches `^[a-z0-9][a-z0-9-]{0,31}$`. Use a seat name such as `dv-1` or `dv-2`, never an account handle or a real name: the label travels inside the code, and the hub's public registry records the issuance.
+- Hand the code over privately; the person installs it as in §21 step 2. Codes issued before 0.58.0 have no holder and keep working, but cannot approve once the project lists people.
+
+**2. List the people.** In the project's tracked `.governance/config.json` (a core change):
+
+```json
+"people": [
+  {"name": "dv-1", "agents": ["core", "content"], "governance": true},
+  {"name": "dv-2", "agents": ["platform"], "governance": false}
+]
+```
+
+- Each agent belongs to at most one person, and at least one person has governance.
+- `governance-core doctor` prints `person: dv-2 (agents: platform; approves: own agents only)`, or a WARN with the reason the person is unknown.
+
+**3. What changes.**
+- **Approve.** After the approval sentence (§20), approve checks the person. A governance person may approve any proposal. Anyone else may approve only their own agents' proposals whose Scope touches no `contracts/`, `agent_rules/` or `constitution/` file and that are not handed off to someone else's agent. There is no exemption.
+- **Records.** State Log lines end ` by <agent> (<person>)`. Journal lines carry `person`, and each person appends to `_journal-<person>.jsonl`.
+- **Audit.** Check 24 (WARN) flags an approval by a person outside their role. Check 12 is retired.
+
+**4. Share shared_state between machines (optional).** gc ships no server. The project writes a backend class (`pull`, `lock`, `push`; `contracts/shared_state_sync.md` §2) and names it:
+
+```json
+"shared_state_sync": {"module": "tools/shared_state_backend.py", "class": "Backend", "options": {}}
+```
+
+- Keep the module where only core may change it.
+- Every proposal change and notice ack runs as lock, pull, change, push. A failed pull changes nothing; a refused push puts the files back. Either way the command fails with the reason.
+- Edits of partition files are pushed by the journal hooks, fail-open. SessionStart pulls first; if that fails, the session says it reads the local copy.
+- doctor prints `shared_state sync: Backend from tools/shared_state_backend.py`, or a WARN when the backend does not load.

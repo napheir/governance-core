@@ -20,6 +20,10 @@ polls; `max_offline_days` bounds how long a consumer may run without a
 successful feed fetch before it is frozen. Both are consumed by the runtime
 `auth-guard` hook (P-0071 Phase 3), not by this codec.
 
+An optional `holder` (P-0145) names the person a code was issued to, as a
+label the project lists in config `people`. Clients before 0.58.0 ignore it:
+verification checks the signature and the required keys only.
+
 Schema 1 (P-0065: no expiry, no feed) is retired (P-0132): such a code
 never expired and skipped the revocation gate, and the hub's own schema-1
 code is in its public git history. `code_fingerprint()` identifies one code
@@ -32,6 +36,7 @@ import base64
 import datetime
 import hashlib
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +49,8 @@ SUPPORTED_SCHEMAS = (2,)
 CURRENT_SCHEMA = 2
 # Keys a schema-2 payload must carry beyond the schema-1 core.
 _SCHEMA2_REQUIRED = ("expiry", "revocation_feed_url", "max_offline_days")
+# P-0145: a person label, never an account handle or a real name.
+HOLDER_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 _PUBKEY_PATH = Path(__file__).resolve().parent / "pubkey.json"
 
 
@@ -66,13 +73,18 @@ def canonical_payload(consumer_id: str, issued: str,
                       expiry: str | None = None, *,
                       schema: int = CURRENT_SCHEMA,
                       revocation_feed_url: str | None = None,
-                      max_offline_days: int | None = None) -> bytes:
+                      max_offline_days: int | None = None,
+                      holder: str | None = None) -> bytes:
     """Build the canonical-JSON payload bytes for an authorization code.
 
     Schema 2 requires `expiry`, `revocation_feed_url`, and
     `max_offline_days` -- a missing one raises ValueError before signing.
-    Any other `schema` raises ValueError.
+    Any other `schema` raises ValueError. `holder` (P-0145) is optional and
+    must match HOLDER_RE.
     """
+    if holder is not None and not HOLDER_RE.match(holder):
+        raise ValueError(f"holder {holder!r} must match {HOLDER_RE.pattern} "
+                         f"(a person label, not an account handle)")
     if schema not in SUPPORTED_SCHEMAS:
         raise ValueError(f"unsupported payload schema: {schema!r}")
     obj: dict[str, Any] = {
@@ -91,6 +103,8 @@ def canonical_payload(consumer_id: str, issued: str,
         obj["expiry"] = expiry
         obj["revocation_feed_url"] = revocation_feed_url
         obj["max_offline_days"] = max_offline_days
+    if holder is not None:
+        obj["holder"] = holder
     return json.dumps(obj, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
 
@@ -185,6 +199,10 @@ def verify_auth_code(code: str, public_key: bytes,
             raise AuthCodeError(
                 "schema-2 payload max_offline_days must be a positive integer"
             )
+    if "holder" in payload and (not isinstance(payload["holder"], str)
+                                or not HOLDER_RE.match(payload["holder"])):
+        raise AuthCodeError(f"authorization payload holder must match "
+                            f"{HOLDER_RE.pattern}")
     if "expiry" in payload:
         reference = today or datetime.date.today().isoformat()
         if str(payload["expiry"]) < reference:

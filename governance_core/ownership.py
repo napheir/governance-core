@@ -5,7 +5,9 @@ contracts/shared_state_ownership.md §4-5. Three stores:
 - the journal, `<shared_state>/_journal.jsonl`: append-only and hash-chained,
   one line per recorded write (a lib call, or an Edit/Write journaled by the
   own-write hooks, P-0136): `{ts, actor, op, path, sha_before, sha_after,
-  via, prev[, notice]}`;
+  via, prev[, notice][, person]}`. With config `people` (P-0145) each person
+  appends to their own `_journal-<person>.jsonl`, so machines that sync
+  shared_state never append to the same file; readers merge all of them;
 - notices, `<shared_state>/notices/<agent>/<id>.json`: what an agent and its
   owner must be told; acked ones move to `notices/<agent>/acked/`;
 - the last-seen manifest, `<clone>/.governance/state_seen.json`: the shas this
@@ -31,8 +33,11 @@ from typing import Any
 
 import filelock
 
+from governance_core import shared_sync
+
 logger = logging.getLogger("governance_core.ownership")
 
+JOURNAL_STEM = "_journal"
 JOURNAL_NAME = "_journal.jsonl"
 JOURNAL_LOCK = "_journal.lock"
 JOURNAL_ROTATE_BYTES = 5 * 1024 * 1024
@@ -114,6 +119,7 @@ def _now() -> str:
 
 
 def _write_json_atomic(path: Path, data: Any) -> None:
+    shared_sync.note_write(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n",
@@ -127,12 +133,39 @@ def _line_sha(line: str) -> str:
     return hashlib.sha256(line.rstrip("\n").encode("utf-8")).hexdigest()
 
 
-def _rotations(root: Path) -> list:
-    """Rotated journal files, oldest first."""
-    def num(p: Path) -> int:
-        return int(p.name.split(".")[1])
-    return sorted((p for p in root.glob("_journal.*.jsonl")
-                   if p.name.split(".")[1].isdigit()), key=num)
+def _stem(person: str | None) -> str:
+    """Journal file stem: `_journal`, or `_journal-<person>` with people (P-0145)."""
+    return JOURNAL_STEM if person is None else f"{JOURNAL_STEM}-{person}"
+
+
+def _rotation_num(name: str, stem: str) -> int | None:
+    """n of a rotated `<stem>.<n>.jsonl` file name, else None."""
+    if not name.startswith(stem + ".") or not name.endswith(".jsonl"):
+        return None
+    middle = name[len(stem) + 1:-len(".jsonl")]
+    return int(middle) if middle.isdigit() else None
+
+
+def _rotations(root: Path, stem: str = JOURNAL_STEM) -> list:
+    """Rotated files of journal `stem`, oldest first."""
+    found = []
+    for p in root.glob(f"{stem}.*.jsonl"):
+        n = _rotation_num(p.name, stem)
+        if n is not None:
+            found.append((n, p))
+    return [p for _, p in sorted(found)]
+
+
+def _stems(root: Path) -> list:
+    """Every journal stem present: `_journal` and `_journal-<person>`."""
+    stems = set()
+    for p in root.glob(f"{JOURNAL_STEM}*.jsonl"):
+        base = p.name[:-len(".jsonl")]
+        head, _, tail = base.rpartition(".")
+        stem = head if head and tail.isdigit() else base
+        if stem == JOURNAL_STEM or stem.startswith(JOURNAL_STEM + "-"):
+            stems.add(stem)
+    return sorted(stems)
 
 
 def _last_line(path: Path) -> str | None:
@@ -142,27 +175,29 @@ def _last_line(path: Path) -> str | None:
     return lines[-1] if lines else None
 
 
-def _append_journal(root: Path, record: dict) -> None:
-    """Append `record` (prev filled in here) under the journal lock."""
+def _append_journal(root: Path, record: dict, person: str | None = None) -> None:
+    """Append `record` (prev filled in here) to `person`'s journal, under the lock."""
     root.mkdir(parents=True, exist_ok=True)
-    journal = root / JOURNAL_NAME
+    stem = _stem(person)
+    journal = root / f"{stem}.jsonl"
     with filelock.FileLock(str(root / JOURNAL_LOCK), timeout=10):
+        shared_sync.note_write(journal)
         if journal.is_file() and journal.stat().st_size >= JOURNAL_ROTATE_BYTES:
-            nums = [int(p.name.split(".")[1]) for p in _rotations(root)]
-            journal.rename(root / f"_journal.{max(nums, default=0) + 1}.jsonl")
+            nums = [_rotation_num(p.name, stem) for p in _rotations(root, stem)]
+            target = root / f"{stem}.{max(nums, default=0) + 1}.jsonl"
+            shared_sync.note_write(target)
+            journal.rename(target)
         last = _last_line(journal)
         if last is None:
-            rotated = _rotations(root)
+            rotated = _rotations(root, stem)
             last = _last_line(rotated[-1]) if rotated else None
         record = dict(record, prev=_line_sha(last) if last is not None else None)
         with open(journal, "a", encoding="utf-8", newline="\n") as f:
             f.write(json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n")
 
 
-def journal_records(root: Path, rotated: bool = False) -> list:
-    """Journal records, oldest first: the current file, or every file when
-    `rotated` (the rotated files, then the current one)."""
-    files = (_rotations(root) if rotated else []) + [root / JOURNAL_NAME]
+def _read_records(files: list) -> list:
+    """Records of `files` in order; an unparsable line becomes {"corrupt": line}."""
     out = []
     for path in files:
         if not path.is_file():
@@ -174,6 +209,27 @@ def journal_records(root: Path, rotated: bool = False) -> list:
                 except ValueError:
                     out.append({"corrupt": line})
     return out
+
+
+def journal_records(root: Path, rotated: bool = False) -> list:
+    """Journal records, oldest first: each current file, or every file when
+    `rotated` (the rotated files, then the current one).
+
+    With several journals (one per person, P-0145) the records of all of
+    them are merged by `ts`, keeping each file's own order on ties.
+    """
+    stems = _stems(root) or [JOURNAL_STEM]
+    per_stem = [_read_records((_rotations(root, s) if rotated else [])
+                              + [root / f"{s}.jsonl"]) for s in stems]
+    if len(per_stem) == 1:
+        return per_stem[0]
+    merged = [rec for records in per_stem for rec in records]
+    return sorted(merged, key=_ts_key)
+
+
+def _ts_key(rec: dict) -> str:
+    """Sort key of a journal record: its `ts`, or "" when it has none."""
+    return rec["ts"] if "ts" in rec and isinstance(rec["ts"], str) else ""
 
 
 def _chain(records: list, rel: str, start: str | None, end: str | None) -> tuple:
@@ -214,22 +270,26 @@ def _gap_detail(what: str, follower: dict | None) -> str:
 
 
 def verify_chain(root: Path) -> tuple:
-    """(ok, detail): every line's `prev` is the sha of the line before it."""
-    journal = root / JOURNAL_NAME
-    if not journal.is_file():
-        return True, ""
-    rotated = _rotations(root)
-    prev_line = _last_line(rotated[-1]) if rotated else None
-    for n, line in enumerate(l for l in journal.read_text(encoding="utf-8").split("\n")
-                             if l.strip()):
-        try:
-            rec = json.loads(line)
-        except ValueError:
-            return False, f"line {n + 1} is not JSON"
-        want = _line_sha(prev_line) if prev_line is not None else None
-        if "prev" not in rec or rec["prev"] != want:
-            return False, f"line {n + 1} does not chain to the line before it"
-        prev_line = line
+    """(ok, detail): in every journal, each line's `prev` is the sha of the
+    line before it. With one journal per person each is checked on its own."""
+    stems = _stems(root)
+    for stem in stems:
+        journal = root / f"{stem}.jsonl"
+        if not journal.is_file():
+            continue
+        rotated = _rotations(root, stem)
+        prev_line = _last_line(rotated[-1]) if rotated else None
+        where = "" if stems == [JOURNAL_STEM] else f"{journal.name} "
+        for n, line in enumerate(l for l in journal.read_text(encoding="utf-8").split("\n")
+                                 if l.strip()):
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                return False, f"{where}line {n + 1} is not JSON"
+            want = _line_sha(prev_line) if prev_line is not None else None
+            if "prev" not in rec or rec["prev"] != want:
+                return False, f"{where}line {n + 1} does not chain to the line before it"
+            prev_line = line
     return True, ""
 
 
@@ -274,6 +334,7 @@ def ack_notice(root: Path, agent: str, nid: str, acked_by: str) -> None:
     data = json.loads(src.read_text(encoding="utf-8"))
     data.update(acked_by=acked_by, acked_at=_now())
     _write_json_atomic(root / NOTICES_DIR / agent / "acked" / src.name, data)
+    shared_sync.note_write(src)
     src.unlink()
 
 
@@ -374,6 +435,8 @@ def record_write(project_root: Path, op: str, rel_path: str,
       the write cannot absorb it; then the last-seen manifest moves.
     - If another agent owns it: that agent gets a foreign-write notice, info
       for a core lib write and alert otherwise.
+    With config `people` the line carries the person and goes to that
+    person's journal (P-0145).
     No-op in a single-agent project.
     """
     if via not in VIAS:
@@ -382,6 +445,9 @@ def record_write(project_root: Path, op: str, rel_path: str,
     topo = topology(project_root)
     if len(topo["agents"]) < 2:
         return
+    from governance_core import people
+    from governance_core.config import load_config
+    person = people.current_person(project_root, load_config(project_root).raw)
     root = shared_root(project_root)
     actor = topo["self"]
     owner = owner_of(project_root, rel_path, topo["agents"])
@@ -398,12 +464,14 @@ def record_write(project_root: Path, op: str, rel_path: str,
                                                 {"op": op, "actor": actor}))
     record = {"ts": _now(), "actor": actor, "op": op, "path": rel_path,
               "sha_before": sha_before, "sha_after": sha_after, "via": via}
+    if person is not None:
+        record["person"] = person
     if owner is not None and owner != actor:
         record["notice"] = write_notice(
             root, owner, kind="foreign-write",
             severity=_severity(actor, via, topo["core"]), frm=actor,
             paths=[rel_path], detail=f"{op} by {actor}")
-    _append_journal(root, record)
+    _append_journal(root, record, person)
     if seen is not None:
         if sha_after is not None:
             seen[rel_path] = sha_after
@@ -557,11 +625,11 @@ def capture_before(project_root: Path, payload: dict) -> None:
     _write_json_atomic(folder / f"{key}.json", record)
 
 
-def _journal_shell(project_root: Path, data: dict) -> None:
+def _journal_shell(project_root: Path, data: dict) -> list:
     """Journal every captured Bash target whose sha changed (op/via "bash").
 
     Files that appeared directly inside a captured directory count as
-    created (sha_before null).
+    created (sha_before null). Returns the paths journaled.
     """
     root = shared_root(project_root)
     before = dict(data["files"])
@@ -569,10 +637,13 @@ def _journal_shell(project_root: Path, data: dict) -> None:
         for rel in _child_files(root / rel_dir, rel_dir):
             if rel not in before:
                 before[rel] = None
+    changed = []
     for rel in sorted(before):
         after = _sha_if_file(root / rel)
         if after != before[rel]:
             record_write(project_root, "bash", rel, before[rel], after, via="bash")
+            changed.append(root / rel)
+    return changed
 
 
 def journal_edit(project_root: Path, payload: dict) -> None:
@@ -580,7 +651,9 @@ def journal_edit(project_root: Path, payload: dict) -> None:
 
     Reads and removes the pending capture, then records each changed file:
     `op` = "edit:<Tool>" with via "edit", or `op` = "bash" with via "bash".
-    Nothing is journaled without a capture or when no sha changed.
+    Nothing is journaled without a capture or when no sha changed. With a
+    sync backend the changed files and the journal are then pushed,
+    fail-open (shared_sync.hook_push, P-0145).
     """
     project_root = Path(project_root)
     tool = _field(payload, "tool_name")
@@ -602,14 +675,18 @@ def journal_edit(project_root: Path, payload: dict) -> None:
     pending.unlink()
     if tool == SHELL_TOOL:
         if "tool" in data and data["tool"] == SHELL_TOOL:
-            _journal_shell(project_root, data)
+            with shared_sync.hook_push(project_root, "bash") as push:
+                for changed in _journal_shell(project_root, data):
+                    push.force(changed)
         return
     rel = shared_rel(project_root, path)
     sha_after = file_sha(path)
     if rel != data["path"] or sha_after == data["sha_before"]:
         return
-    record_write(project_root, f"edit:{tool}", rel, data["sha_before"], sha_after,
-                 via="edit")
+    with shared_sync.hook_push(project_root, f"edit:{tool}") as push:
+        record_write(project_root, f"edit:{tool}", rel, data["sha_before"],
+                     sha_after, via="edit")
+        push.force(path)
 
 
 def scan(project_root: Path) -> dict:

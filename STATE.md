@@ -17,6 +17,33 @@ an initial copy; `rotate_state.py` ships in `tools/`).
 - 改动摘要 / 涉及文件 / 关键决策 / 测试结果
 -->
 
+### 2026-12-09 — P-0145 第 1、2 阶段：认人、批准角色、同步接口（0.58.0，本地提交）
+
+- **认人**：
+  - 新增 `governance_core/people.py`，按授权码里的 holder 认人。写记录时只解码不验签：验一次签要约 0.9 秒，太慢，而 auth-guard 每次工具调用都会验码。批准和 doctor 时完整验签。
+  - `issue_auth_code.py` 加 `--holder`。
+- **批准**：在批准信号检查之后核对批准人的角色。State Log 记成 `by <agent> (<person>)`；日志带上 person，按人分文件。
+- **审计**：撤掉 Check 12（包里写死的 handle 一并去掉），新增 Check 24。doctor 打出人和同步后端两行。
+- **同步**：新增 `governance_core/shared_sync.py`。
+  - proposal_lib 的各个修改操作和 `notices.py ack` 都按"锁、拉、改、推"执行，推送被拒时把本地文件恢复原样。
+  - 记日志的 hook 推送失败不阻断；SessionStart 先拉取。
+  - 不配置后端时什么都不做。
+- **和批准文本的出入**（已写进提案的 As-built）：
+  - 日志按人分文件，否则两台机器的哈希链会分叉；
+  - 记录不验签；
+  - 同步模块不算执行文件；
+  - 公开的签发登记里不记 holder；
+  - 同步模块路径必须在项目内。
+- **测试**：
+  - 新增 `test_person_roles.py` 38 个、`test_shared_state_sync.py` 15 个，`test_auth_codec.py` 加 3 个（其中一个用 v0.57.0 的 codec 验证带 holder 的码）。
+  - 校准：同一个越权批准，HEAD 上通过、新代码拒绝（`artifacts/p0145/calibrate_roles.py`）。不配同步时两台机器分到相同的 id。
+  - wheel 里新文件齐全，`maintainer/` 没有混进去。
+- 文档：core-manual §22。版本号 0.58.0。
+- **待办**：
+  - 发布 0.58.0 要 owner 确认；
+  - 给 deva-vani 的两个人按席位重签带 holder 的码；
+  - 第 3 阶段等 deva-vani 实地测试。
+
 ### 2026-12-09 — P-0145 第 0 阶段：契约文本
 
 - owner 说"批准 P-0145"，并让我做完后通过 #151 告诉消费者下一步。P-0145 已转为 in-progress。

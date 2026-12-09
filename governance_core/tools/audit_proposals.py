@@ -27,8 +27,9 @@ Validates:
             shared_state/proposals/_id_ledger.json (P-0057 Phase 3 C1)
   Check 11: same P-NNNN MUST NOT exist in archive of multiple branches
             (cross-branch via `git ls-tree origin/*`) (P-0057 Phase 3 C2)
-  Check 12: archive frontmatter `agent` field MUST match the commit author
-            (`git log -1 --format=%ae`) — WARN only (P-0057 Phase 3 C3)
+  Check 12: retired (P-0145). It compared the archive commit author's email
+            prefix with the agent; every clone commits as a person, so it
+            could not tell owners apart. Check 24 replaces it.
   Check 13: in-flight non-terminal proposals created on/after the cutover
             carry an adequate Current State section (shares the transition
             --to approved predicate) — WARN only (P-0108)
@@ -68,6 +69,10 @@ Validates:
             approve BLOCK predicate); (b) multi-agent only, a journal
             pending->approved less than SAME_TURN_APPROVAL_SEC after the same
             file's draft->pending -- WARN only (P-0142)
+  Check 24: with config `people`, every `pending → approved` State Log line
+            that names a person (` by <agent> (<person>)`) names a listed
+            person whom people.may_approve allows for that proposal (shares
+            the approve BLOCK predicate) -- WARN only (P-0145)
 
 Schema: contracts/proposal_frontmatter_schema.md v1.7.0
 
@@ -530,45 +535,52 @@ def _check_archived_agents(regions: dict, valid_agents: set) -> list:
     return warnings
 
 
-def _check_archive_author_match(archive: list, repo_root: Path) -> list:
-    """Check 12 (P-0057 Phase 3 C3): WARN-only — archive frontmatter
-    `agent` should match the email-prefix of the commit author for that file.
+# Check 24 (P-0145): the person on an approve line, ` by <agent> (<person>)`.
+_APPROVER_RE = re.compile(r" by [A-Za-z0-9_-]+ \(([a-z0-9][a-z0-9-]*)\)\s*$")
 
-    Heuristic only — accepted mismatches: core archiving for another agent,
-    historical migrations. Reports as WARN, never blocks.
+
+def _check_approver_roles(regions: dict, repo_root: Path) -> list:
+    """Check 24 (P-0145): WARN-only -- approvals by a person outside their role.
+
+    With config `people`, every in-flight or archived `pending → approved`
+    State Log line that names a person must name a listed person whom
+    `people.may_approve` allows for that proposal -- the predicate the
+    approve gate blocks on. Lines without a person predate `people` and are
+    not checked. No-op without `people`. Fails open (no WARN) when the
+    predicate cannot be imported.
     """
     warnings = []
-    for path in archive:
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from proposal_lib import _extract_scope_file_tokens, parse_proposal
+        from governance_core import people
+        from governance_core.config import load_config
+    except Exception:
+        return warnings  # predicate unavailable -> fail open (WARN-only check)
+    try:
+        roster = people.load_people(load_config(repo_root).raw)
+    except (people.PeopleError, FileNotFoundError) as exc:
+        return [f"Check 24 WARN: approvers cannot be checked -- {exc}"]
+    if roster is None:
+        return warnings
+    for path in regions["in-flight"] + regions["archive"]:
         try:
-            text = path.read_text(encoding="utf-8")
-            fm, err = _parse_frontmatter(text)
-            if err or not isinstance(fm, dict):
-                continue
-            owner = fm.get("agent")
-            if not owner:
-                continue
-            result = subprocess.run(
-                ["git", "log", "-1", "--format=%ae", "--", str(path)],
-                capture_output=True, text=True, timeout=10, cwd=repo_root,
-            )
-            if result.returncode != 0:
-                continue
-            author_email = result.stdout.strip()
-            if not author_email:
-                continue
-            # Heuristic: derive likely agent from email prefix or sender role
-            author_prefix = author_email.split("@")[0].lower()
-            if owner.lower() not in author_prefix and author_prefix not in owner.lower():
-                # Tolerate core archiving other agents' proposals (legacy)
-                if author_prefix in {"napheir", "core"}:
-                    continue
-                warnings.append(
-                    f"Check 12 WARN: {path.name} owner={owner!r} but commit "
-                    f"author={author_email!r} (heuristic mismatch — verify "
-                    f"intentional cross-owner archive)"
-                )
+            fm, body = parse_proposal(path)
         except Exception:
             continue
+        for line in body.split("\n"):
+            m = _APPROVE_LOG_RE.match(line.strip())
+            if not m:
+                continue
+            who = _APPROVER_RE.search(line.strip())
+            if not who:
+                continue
+            ok, reason = people.may_approve(roster, who.group(1), fm,
+                                            _extract_scope_file_tokens(body))
+            if not ok:
+                warnings.append(
+                    f"Check 24 WARN: {path.name} approved on {m.group(1)} by "
+                    f"{who.group(1)}, who may not approve it -- {reason} (P-0145)")
     return warnings
 
 
@@ -1165,11 +1177,9 @@ def main() -> int:
         fail_count += 1
         sys.stdout.write(f"FAIL [related]: {e}\n")
 
-    # Check 12: archive author heuristic (WARN only, P-0057 Phase 3 C3)
-    warnings = _check_archive_author_match(regions["archive"], repo_root)
     # Check 13: Current State adequacy (WARN only, P-0108) — shares the
     # transition --to approved predicate; grandfathers pre-cutover proposals.
-    warnings += _check_current_state_adequacy(regions["in-flight"], repo_root)
+    warnings = _check_current_state_adequacy(regions["in-flight"], repo_root)
     # Check 14: Design & Contract adequacy (WARN only, P-0124) — shares the
     # transition --to approved predicate; complex + post-cutover only.
     warnings += _check_design_contract_adequacy(regions["in-flight"], repo_root)
@@ -1185,6 +1195,8 @@ def main() -> int:
     # Check 23: approvals quote the owner's id-bound signal; same-turn
     # approvals from the journal (WARN only, P-0142).
     warnings += _check_approval_signals(regions, repo_root)
+    # Check 24: the approver's role covers the proposal (WARN only, P-0145).
+    warnings += _check_approver_roles(regions, repo_root)
     # Check 19/20: sender-anchored open-handoff standing debt (WARN) +
     # missing-handoff_to backstop (WARN).
     _prop_index = _build_proposal_index(regions)

@@ -86,6 +86,73 @@ def test_per_code_fingerprint_is_sha256_of_stripped_code() -> None:
     assert codec.code_fingerprint(code) == hashlib.sha256(code.encode()).hexdigest()
 
 
+def _holder_code(seed: bytes, holder: str) -> str:
+    """A schema-2 code for `holder`, signed with `seed`."""
+    payload = codec.canonical_payload(
+        "acme", "2026-12-08", "2099-01-01", revocation_feed_url=_FEED,
+        max_offline_days=30, holder=holder)
+    return _sign(payload, seed)
+
+
+def test_holder_round_trips() -> None:
+    """P-0145: the holder is signed in and comes back from verification."""
+    seed = auth.generate_seed()
+    payload = codec.verify_auth_code(_holder_code(seed, "dv-2"),
+                                     auth.public_key_from_seed(seed))
+    assert payload["holder"] == "dv-2"
+
+
+def test_holder_must_be_a_label() -> None:
+    """A holder outside HOLDER_RE is refused at issue and at verification."""
+    for bad in ("", "Dv-2", "-dv", "a b", "x" * 33, "someone@example.com"):
+        try:
+            codec.canonical_payload("acme", "2026-12-08", "2099-01-01",
+                                    revocation_feed_url=_FEED,
+                                    max_offline_days=30, holder=bad)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"holder {bad!r} was issued")
+    seed = auth.generate_seed()
+    forged = json.dumps({"consumer_id": "acme", "issued": "2026-12-08",
+                         "schema": 2, "expiry": "2099-01-01",
+                         "revocation_feed_url": _FEED, "max_offline_days": 30,
+                         "holder": "Not A Label"},
+                        sort_keys=True, separators=(",", ":")).encode("utf-8")
+    try:
+        codec.verify_auth_code(_sign(forged, seed), auth.public_key_from_seed(seed))
+    except codec.AuthCodeError as exc:
+        assert "holder" in str(exc)
+    else:
+        raise AssertionError("a malformed holder verified")
+
+
+def test_holder_code_verifies_under_released_codec() -> None:
+    """A holder-bearing code still verifies on clients from 0.57.0 (P-0145).
+
+    Runs the v0.57.0 codec source from git; skipped where that tag is absent
+    (`gh release create` makes remote-only tags until a fetch).
+    """
+    import subprocess
+    import types
+    from pathlib import Path
+
+    import pytest
+    shown = subprocess.run(["git", "show", "v0.57.0:governance_core/auth/codec.py"],
+                           capture_output=True, encoding="utf-8",
+                           cwd=Path(__file__).resolve().parent)
+    if shown.returncode != 0:
+        pytest.skip("tag v0.57.0 not available in this clone")
+    old = types.ModuleType("codec_0_57_0")
+    old.__package__ = "governance_core.auth"
+    old.__file__ = codec.__file__
+    exec(compile(shown.stdout, "codec_0_57_0.py", "exec"), old.__dict__)
+    seed = auth.generate_seed()
+    payload = old.verify_auth_code(_holder_code(seed, "dv-2"),
+                                   auth.public_key_from_seed(seed))
+    assert payload["holder"] == "dv-2"
+
+
 def main() -> int:
     """Run every codec case; exit non-zero on any failure."""
     seed = auth.generate_seed()

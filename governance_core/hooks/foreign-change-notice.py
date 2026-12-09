@@ -18,6 +18,10 @@ contracts/shared_state_ownership.md §5).
   input) have shown them (P-0136); a resume keeps the id and does not count
   twice.
 
+With a shared_state sync backend (P-0145, contracts/shared_state_sync.md) the
+hook first pulls the latest copy, and afterwards pushes the notices it wrote;
+a failed pull adds one line saying the session reads the local copy.
+
 Single-agent projects: silent. Fails open: any error exits 0 without output
 (registered in runtime_import_audit.FAIL_OPEN_GC_IMPORTERS).
 """
@@ -72,22 +76,28 @@ def main() -> None:
         pass
     root = Path(__file__).resolve().parent.parent.parent
     try:
-        from governance_core import ownership
-        result = ownership.scan(root)
-        owner_text, agent_text = _render(result)
-        if owner_text:
-            # Never set sessionTitle: the session name is also the peers'
-            # cross-session address (P-0136, withdrawn in 0.52.0).
-            sys.stdout.write(json.dumps({
-                "systemMessage": owner_text,
-                "hookSpecificOutput": {"hookEventName": "SessionStart",
-                                       "additionalContext": agent_text},
-            }, ensure_ascii=False) + "\n")
-        shared = ownership.shared_root(root)
-        if owner_text and session_id:
-            for n in result["notices"]:
-                if n["severity"] == "info":
-                    ownership.mark_shown(shared, result["agent"], n["id"], session_id)
+        from governance_core import ownership, shared_sync
+        stale = shared_sync.session_pull(root)
+        with shared_sync.hook_push(root, "session-start"):
+            result = ownership.scan(root)
+            owner_text, agent_text = _render(result)
+            if stale:
+                owner_text = stale + ("\n" + owner_text if owner_text else "")
+                agent_text = stale + ("\n" + agent_text if agent_text else "")
+            if owner_text:
+                # Never set sessionTitle: the session name is also the peers'
+                # cross-session address (P-0136, withdrawn in 0.52.0).
+                sys.stdout.write(json.dumps({
+                    "systemMessage": owner_text,
+                    "hookSpecificOutput": {"hookEventName": "SessionStart",
+                                           "additionalContext": agent_text},
+                }, ensure_ascii=False) + "\n")
+            shared = ownership.shared_root(root)
+            if owner_text and session_id:
+                for n in result["notices"]:
+                    if n["severity"] == "info":
+                        ownership.mark_shown(shared, result["agent"], n["id"],
+                                             session_id)
     except Exception:  # noqa: BLE001 - never break session start
         sys.exit(0)
     sys.exit(0)
