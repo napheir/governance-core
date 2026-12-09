@@ -63,6 +63,8 @@ class Backend:
     @contextlib.contextmanager
     def lock(self, op, actor):
         self._log(f"lock {op} {actor['agent']} {actor['person']}")
+        if self.fail == "lock":
+            raise OSError("lease not granted")
         self.server.mkdir(parents=True, exist_ok=True)
         with filelock.FileLock(str(self.server.parent / "server.lock"), timeout=10):
             yield
@@ -193,6 +195,18 @@ def test_each_person_appends_to_their_own_journal(tmp_path: Path, seed: bytes,
     assert [r["person"] for r in records] == ["dv-1", "dv-2"]
 
 
+def test_journal_only_grows_by_appending(tmp_path: Path, seed: bytes, on) -> None:
+    """A backend may push a journal's appended suffix (contract §3)."""
+    a = _machine(tmp_path, "A", "proj", "dv-1", seed)
+    on(a, "core")
+    journal = _local(a) / "_journal-dv-1.jsonl"
+    pl.create_proposal("first", "First")
+    first = journal.read_bytes()
+    pl.create_proposal("second", "Second")
+    second = journal.read_bytes()
+    assert len(second) > len(first) and second.startswith(first)
+
+
 def test_a_core_change_from_the_other_machine_is_explained(tmp_path: Path,
                                                             seed: bytes, on) -> None:
     a = _machine(tmp_path, "A", "proj", "dv-1", seed)
@@ -231,6 +245,17 @@ def test_refused_push_undoes_the_change(tmp_path: Path, seed: bytes, on) -> None
     assert _tree(_local(a)) == before
     assert (a / ownership.MANIFEST_REL).read_bytes() == manifest
     assert not list((_server(tmp_path) / "proposals" / "core").glob("p-0002-*"))
+
+
+def test_failed_lock_changes_nothing(tmp_path: Path, seed: bytes, on) -> None:
+    """A lock that raises fails the command as SyncError, before any pull."""
+    a = _machine(tmp_path, "A", "proj", "dv-1", seed, fail="lock")
+    on(a, "core")
+    with pytest.raises(shared_sync.SyncError, match="could not take the shared_state lock"):
+        pl.create_proposal("first", "First")
+    assert not _local(a).exists() or _tree(_local(a)) == {}
+    assert (a / "calls.log").read_text(encoding="utf-8").split("\n") == [
+        "lock create core dv-1", ""]
 
 
 def test_failed_pull_changes_nothing(tmp_path: Path, seed: bytes, on) -> None:

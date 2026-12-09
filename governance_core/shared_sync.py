@@ -193,9 +193,11 @@ def transaction(project_root: Path, op: str) -> Iterator[None]:
     """Run a lib mutation against the latest shared state and publish it.
 
     lock -> pull -> body -> push of the shared_state paths the body changed.
-    A failed pull changes nothing; a refused push restores every noted file
-    (the clone's last-seen manifest included) and raises SyncError. Nested
-    transactions join the outer one. With LocalSync the body just runs.
+    A lock or pull that fails changes nothing and raises SyncError; a refused
+    push restores every noted file (the clone's last-seen manifest included)
+    and raises SyncError. The backend lock is taken before any local file
+    lock. Nested transactions join the outer one. With LocalSync the body
+    just runs.
     """
     project_root = Path(project_root)
     if _STACK:
@@ -206,7 +208,12 @@ def transaction(project_root: Path, op: str) -> Iterator[None]:
         yield
         return
     who = actor(project_root)
-    with sync.lock(op, who):
+    with contextlib.ExitStack() as stack:
+        try:
+            stack.enter_context(sync.lock(op, who))
+        except Exception as exc:  # noqa: BLE001 - any backend failure
+            raise SyncError(f"{op}: could not take the shared_state lock; "
+                            f"nothing was changed: {exc}") from exc
         try:
             sync.pull()
         except Exception as exc:  # noqa: BLE001 - any backend failure
