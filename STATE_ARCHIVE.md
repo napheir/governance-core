@@ -5,6 +5,22 @@
 
 ---
 
+### 2026-12-09 — 发布 0.58.0（P-0145 第 1、2 阶段）；给 deva-vani 签带持有人名字的码
+
+- owner 说"确认发布"。
+  - 发布前：fetch 后远端没有新提交；推送 e5b82a8 和 fa5f91b，打 tag v0.58.0（target fa5f91b），CI 成功。
+  - 核对：v0.58.0 为 Latest；PyPI `/0.58.0/json` 有 wheel 和 sdist。
+- owner 说可以直接签码：
+  - 给 consumer `deva-vani` 签了 holder 为 `dv-1` 和 `dv-2` 的两份新码，`--out` 写进 gitignored 的 `artifacts/`，没有打印。用内置公钥验证通过，到期日 2027-12-09。
+  - 签发登记 `maintainer/consumer_registry.json` 只更新了日期，不记 holder。
+  - 交接由 owner 私下完成。哪个码给谁、旧码的指纹，记在 gitignored 的交接说明里。
+- #151 跟帖：0.58.0 已上 PyPI；先升级再装新码；装好后回帖，我们逐个吊销旧码（Windows 旧码请对方贴指纹）。
+- **待办**：
+  - owner 交接两份码，然后删掉 `artifacts/` 里的三个 .code 文件；
+  - 两台机器都换上新码后，逐个吊销旧码；
+  - 第 3 阶段等 deva-vani 实地测试的报告。
+
+
 ### 2026-12-09 — P-0145 第 1、2 阶段：认人、批准角色、同步接口（0.58.0）
 
 - **认人**：

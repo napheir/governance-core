@@ -44,7 +44,7 @@ Several people may run a project's agents on several machines (P-0145, `shared_s
   - every journal file (`_journal*.jsonl`);
   - `notices/`;
   - the partitions and lib-only paths the project declares.
-  
+
   Data that belongs to one machine may stay out.
 - **Never carry** `*.lock` and `*.tmp`. Nothing outside the shared_state root is ever passed to the backend; the clone's last-seen manifest and pending captures stay clone-local.
 - **Authentication** is the backend's own. gc stores no backend credential.
@@ -71,7 +71,7 @@ Several people may run a project's agents on several machines (P-0145, `shared_s
 - **Journals only grow.** gc only appends to a journal file, with two exceptions:
   - at 5 MB, rotation renames the file and starts a new one;
   - a local restore after a refused push cuts the file back to what the store already holds.
-  
+
   A backend may therefore send only the appended suffix when the new bytes start with the stored ones.
 - **Hook pushes run without `lock`.** A server may accept them with its own base check or refuse them. A refused one is published later, for example by the next `pull`.
 - **A machine that joins with an older copy.** Replace the copy with a full pull, but keep each clone's `.governance/state_seen.json`.

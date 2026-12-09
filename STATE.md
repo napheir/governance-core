@@ -17,6 +17,17 @@ an initial copy; `rotate_state.py` ships in `tools/`).
 - 改动摘要 / 涉及文件 / 关键决策 / 测试结果
 -->
 
+### 2026-12-09 — 核对 deva-vani #5 的同步切换步骤；同步契约去掉两处行尾空格（本地提交）
+
+- owner 让处理 deva-vani 的 #5。最新两条是 Mac 上的 core 写给旧电脑（本机）的同步切换步骤，由本机的 deva-vani core 会话和 owner 执行，gc 不代做。
+- 只读核对：
+  - 从本机访问对方的存储服务，返回 200，所以第 1 步能通；
+  - agent-core 在 19a7b7b，config 里还没有 `shared_state_sync`。
+- 步骤符合契约：保留 `state_seen.json`，日志解释得了的改动只出 info 提醒。
+  - "关掉所有会话"只需要放在撤只读（第 4 步）之前。
+  - 先趁只读期间让各 clone 都拿到同步配置，再撤只读、跑 `init`，这样不会有不带同步的 clone 写到可写的副本。
+- 他们合并时，`git diff --check` 报出 gc 的 `contracts/shared_state_sync.md` 第 47、74 行只有空格。已改成空行，内容不变，契约版本不动，随 0.58.1 发布。包里其他文件没有行尾空格。
+
 ### 2026-12-09 — 吊销 deva-vani 的两份旧码；本机守卫重装已核实
 
 - #151：两台机器的八个 clone 都已换上带 holder 的新码。对方请求吊销两份旧码（都没有 holder），owner 同意。
@@ -24,9 +35,10 @@ an initial copy; `rotate_state.py` ships in `tools/`).
   - `revoke_consumer.py` 按码吊销两条（`dc2c618a…`、`f142af01…`），consumer 本身仍然有效。核对 feed：两份旧码判为已吊销，两份新码有效，consumer 整体没有被吊销。
   - 只推送这一个提交。为了不把尚未发布的 0.58.1 修复一起推上去，先把修复停到一个分支、把 master 退回 origin/master。这一步触发了 repo-health 警报，由 owner 清除。之后修复用 cherry-pick 放回本地 master 顶上（sha 会变，仍不推送）。
 - 本机用户级守卫已由 owner 重装：两个文件与包源 cmp 一致；实测写桌面被拦（BLOCKED，不是 FATAL）。P-0144 第 1 阶段的收尾条件全部满足。
-- **待办**：
-  - 删掉 `artifacts/` 里的三份 .code，等 owner 点头；
-  - 0.58.1 等 P-0145 全部完成后一起发布。
+- owner 后续确认（同日）：
+  - deva-vani 的治理权给 dv-2 是本意；
+  - `artifacts/` 里的三份 .code 已删，码现在只存在于各 clone 的 gitignored `.governance/auth_code` 中。
+- **待办**：0.58.1 等 P-0145 全部完成后一起发布。
 
 ### 2026-12-09 — #151 后端评审的 6 个问题；同步契约 1.0.1；0.58.1 修复（本地提交）
 
@@ -40,21 +52,6 @@ an initial copy; `rotate_state.py` ships in `tools/`).
   6. 日志只追加。例外：5 MB 时轮转；推送被拒后在本地恢复，只会退回到服务器上已有的内容。所以只发追加部分是安全的。新增测试验证这一点。
 - `shared_state_sync.md` 1.0.1 写进上述各条，core-manual §22 补了一句，版本号 0.58.1。
 - **待办**：发布 0.58.1 要 owner 确认。
-
-### 2026-12-09 — 发布 0.58.0（P-0145 第 1、2 阶段）；给 deva-vani 签带持有人名字的码
-
-- owner 说"确认发布"。
-  - 发布前：fetch 后远端没有新提交；推送 e5b82a8 和 fa5f91b，打 tag v0.58.0（target fa5f91b），CI 成功。
-  - 核对：v0.58.0 为 Latest；PyPI `/0.58.0/json` 有 wheel 和 sdist。
-- owner 说可以直接签码：
-  - 给 consumer `deva-vani` 签了 holder 为 `dv-1` 和 `dv-2` 的两份新码，`--out` 写进 gitignored 的 `artifacts/`，没有打印。用内置公钥验证通过，到期日 2027-12-09。
-  - 签发登记 `maintainer/consumer_registry.json` 只更新了日期，不记 holder。
-  - 交接由 owner 私下完成。哪个码给谁、旧码的指纹，记在 gitignored 的交接说明里。
-- #151 跟帖：0.58.0 已上 PyPI；先升级再装新码；装好后回帖，我们逐个吊销旧码（Windows 旧码请对方贴指纹）。
-- **待办**：
-  - owner 交接两份码，然后删掉 `artifacts/` 里的三个 .code 文件；
-  - 两台机器都换上新码后，逐个吊销旧码；
-  - 第 3 阶段等 deva-vani 实地测试的报告。
 
 ### 2026-12-08 — #151 多人多机协同：P-0145 起草并提交评审
 
