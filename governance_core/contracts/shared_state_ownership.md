@@ -1,6 +1,6 @@
 # Contract: Ownership of agent content in multi-agent projects
 
-**Version**: 1.4.0
+**Version**: 1.5.0
 **Status**: active
 **Owner**: core
 **Consumers**:
@@ -8,6 +8,8 @@
 - `hooks/edit-write-guard.py`, `hooks/scope-guard.py`, `hooks/_guard_common.py` (partitions);
 - `tools/proposal_lib.py` (owner checks, actor, journal);
 - `governance_core/ownership.py` (journal, notices, last-seen manifest);
+- `governance_core/people.py` (people and roles, §3);
+- `governance_core/shared_sync.py` (sync points, `contracts/shared_state_sync.md`);
 - `hooks/own-write-capture.py`, `hooks/own-write-journal.py`, `hooks/own-write-journal-failure.py` (Edit/Write and shell journal);
 - `hooks/foreign-change-notice.py` (SessionStart);
 - `tools/notices.py` (list / ack / recent);
@@ -18,12 +20,13 @@ In a multi-agent project each agent works in its own clone and shares one `share
 ## 0. Threat model
 
 - **Actors.** All agents are Claude Code sessions running as one OS user. A local hook cannot stop a determined process from writing a file.
+  - With config `people` (P-0145), several people run the agents, each on their own machine. A clone's person is the `holder` in its authorization code (§3). Each machine is still one OS user; the guarantees below hold per machine, and a sync backend carries the records between machines (`contracts/shared_state_sync.md`).
 - **Three guarantees.**
   - **Prevention** on every sanctioned and common write path (§2, §3).
   - **Detection**, from a vantage point the writer cannot alter, of anything that slipped past (§1, §4).
   - **Notification** of the affected agent and its owner (§5).
 - **The property delivered:** no agent's content changes without that agent's owner being told.
-- **Out of scope:** OS-level isolation (separate users, ACLs, a server-side store).
+- **Out of scope:** OS-level isolation (separate users, ACLs). gc ships no server-side store; a project may add its own backend through `contracts/shared_state_sync.md`.
 - **Single-agent projects** (`agents` length 1) are unaffected. Every check below is a no-op there.
 
 ## 1. Branch scope audit
@@ -96,7 +99,33 @@ In a multi-agent project each agent works in its own clone and shares one `share
 - **Proposal owner.** The owner of a proposal is its frontmatter `agent`.
 - **Caller.** The caller is the agent of the clone running `proposal_lib` (config-derived identity).
 - **Mutations that need the caller to be the owner or the core agent:** `create --agent X`, `transition`, `link`, `set_handoff_to`, `orchestrate` and `archive`. `--force-agent` is honoured for the core agent only.
-- **Actor on State Log lines.** Every State Log line written by the lib ends in ` by <caller>`.
+- **Actor on State Log lines.** Every State Log line written by the lib ends in ` by <caller>`, or ` by <caller> (<person>)` when the project lists people.
+
+### 3.1 People (P-0145)
+
+A project run by several people lists them in config `people`. Without the key the project has one person and nothing in this section applies.
+
+```json
+"people": [
+  {"name": "dv-1", "agents": ["core", "content"], "governance": true},
+  {"name": "dv-2", "agents": ["platform"], "governance": false}
+]
+```
+
+- **Entries.** Exactly `name`, `agents` and `governance`.
+  - `name` matches `^[a-z0-9][a-z0-9-]{0,31}$` and is unique. It is a label, never an account handle or a real name.
+  - `agents` are configured agents. An agent belongs to at most one person; an agent nobody lists can be approved only by a governance person.
+  - At least one person has `governance: true`.
+- **Identity.** A clone's person is the `holder` signed into its authorization code (`contracts/authorization_schema.md` §1.1). The maintainer issues each person their own code with `--holder <name>`, so the label cannot be changed on the machine that holds it.
+  - Records (State Log actor, journal `person`) read the holder without re-verifying the signature: auth-guard verifies the code on every tool call. A code without a holder, or with one the config does not list, is recorded as `unknown`.
+  - The approve gate verifies the signature, and refuses when the holder is missing or not listed.
+- **Who may approve.** A governance person may approve any proposal. Anyone else may approve a proposal only when all of these hold (`contracts/proposal_gate_schema.md` §4):
+  - its `agent` is one of theirs;
+  - no `## Scope` file token is under `contracts/`, `agent_rules/` or `constitution/`;
+  - its `handoff_to` is empty or one of their agents.
+- **Owner or core is unchanged.** Which clone may change a proposal is still §3 above; the person rule adds a second check on approve only.
+- **Detection.** Audit Check 24 warns about an approve line whose person may not approve that proposal. It replaces Check 12, which compared archive commit authors with agent names and could not tell people apart.
+- **doctor** prints `person: <name> (agents: ...; approves: ...)`, or a WARN with the reason the person is unknown.
 
 ## 4. Journal and last-seen manifest
 
@@ -117,6 +146,7 @@ In a multi-agent project each agent works in its own clone and shares one `share
   - Hook-journaled lines have `op` = `edit:<ToolName>`, e.g. `edit:Edit`, or `op` = `bash`.
   - Readers treat any `via` other than `lib` like `edit` (§5), so a 1.2 reader handles a `bash` line as an attributed alert.
 - **Hash chain.** `prev` chains the lines: an edit or truncation breaks the chain, and readers report a broken chain.
+- **One journal per person** (1.5.0). With config `people` each line carries `person`, and each person appends to `_journal-<person>.jsonl` (rotations `_journal-<person>.<n>.jsonl`, same lock). Machines that share shared_state through a backend therefore never append to the same file. Each file is its own chain. Readers merge every journal, ordered by `ts`; the pre-1.5.0 `_journal.jsonl` stays one of them.
 - **Rotation.** At 5 MB the file is renamed to `_journal.<n>.jsonl`. The first line of the new file carries the old file's last-line hash as `prev`. Readers that explain changes read the rotated files too.
 - **Public API** for gc libs and consumer libs: `governance_core.ownership.record_write(project_root, op, rel_path, sha_before, sha_after, via="lib")`.
   - It appends a line, with the actor taken from the clone's config-derived identity.
@@ -210,6 +240,10 @@ A journal line that merely ends at B does not explain the change.
 SemVer. Minor = a new optional field or a new notice kind. Major = a change to the partition rule, the journal chain or the report schema (needs a `proposals/` entry).
 
 **Changes.**
+- **1.5.0** (P-0145): people.
+  - Config `people`, identity by the authorization code's `holder`, and who may approve (§3.1).
+  - State Log actor ` by <agent> (<person>)`; journal lines carry `person`, one journal per person (§4).
+  - The threat model names several people and points to the sync contract for a store shared between machines.
 - **1.4.0** (P-0140): the branch audit no longer passes an execution file (`contracts/execution_files.md` §1) by the allow rules; only core content or a deletion absent at the core tip passes. Its violation carries `kind`.
 - **1.3.0** (P-0138): shell writes are journaled.
   - Bash targets that scope-guard's parser finds are captured before the command and journaled after it (`via: "bash"`, `op: "bash"`), on PostToolUse and on PostToolUseFailure.

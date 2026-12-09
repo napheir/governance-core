@@ -18,7 +18,9 @@ phase_2_action: needs-config-injection
 此类数据遵循以下规则：
 
 1. **禁止进任何 git repo**：物理位置统一在 `<install-root>/shared_state/`（所有 clone 之外）
-2. **单一物理副本**：不允许跨 clone 复制或同步（git 不是传输层）
+2. **单一物理副本**：一台机器上只有一份，不允许跨 clone 复制或同步（git 不是传输层）。
+   多人多机的项目（config `people`，P-0145）每台机器各有一份，只经 config
+   `shared_state_sync` 声明的同步后端保持一致（`contracts/shared_state_sync.md`）
 3. **写入必须使用文件锁**：`filelock` 库 + `os.replace()` 原子写，避免半写与并发冲突
 4. **路径必须由配置文件提供**：禁止硬编码，走 `config/{agent}_config.json` 的
    `position_state_dir` 字段（遵守第四条"禁止 `.get` 兜底"）

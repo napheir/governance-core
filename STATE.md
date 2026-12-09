@@ -17,6 +17,18 @@ an initial copy; `rotate_state.py` ships in `tools/`).
 - 改动摘要 / 涉及文件 / 关键决策 / 测试结果
 -->
 
+### 2026-12-09 — P-0145 第 0 阶段：契约文本
+
+- owner 说"批准 P-0145"，并让我做完后通过 #151 告诉消费者下一步。P-0145 已转为 in-progress。
+- 契约：
+  - `authorization_schema.md` 1.1.0：授权码里加可选的 `holder`（席位名，不用账号名或真名）。旧客户端会忽略这个字段。
+  - `shared_state_ownership.md` 1.5.0：
+    - 新增 §3.1 People：配置 `people`；按授权码的 holder 认人；谁能批准什么。
+    - 日志按人分文件：`_journal-<person>.jsonl`。
+  - 新增 `shared_state_sync.md` 1.0.0：后端要实现的三个方法（`pull`/`lock`/`push`）、gc 在什么时候调用它们、失败时怎么处理。gc 不自带后端。
+  - `proposal_gate_schema.md` 1.4.0：§4 批准人角色（BLOCK，无豁免），以及 Check 24。
+  - 条款 art_04b 第 2 条：每台机器一份，跨机器只经配置声明的同步后端。hub 自己的宪法不改（hub 没有 `people`，也没有同步）。
+
 ### 2026-12-08 — #151 多人多机协同：P-0145 起草并提交评审
 
 - 起因：hub issue #151。一个多 agent 消费者现在有两个人、两台机器（macOS + Windows），shared_state 只有一份、只有一台机器能写。对方提议在一台常开主机上跑服务，并按人分角色。

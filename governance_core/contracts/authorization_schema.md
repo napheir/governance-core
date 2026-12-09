@@ -1,6 +1,6 @@
 # Contract: Authorization Code, Storage & Revocation Feed
 
-**Version**: 1.0.0
+**Version**: 1.1.0
 **Status**: active
 **Owner**: core
 **Consumers**: `governance_core/installer.py` (install gate, doctor),
@@ -33,6 +33,9 @@ public key bundled in the package (`governance_core/auth/pubkey.json`).
 | `expiry` | `YYYY-MM-DD` | the code stops verifying after this date |
 | `revocation_feed_url` | str | the signed feed `auth-guard` polls (§3) |
 | `max_offline_days` | int > 0 | freeze after this many days without a successful feed fetch |
+| `holder` | str, optional | the person the code was issued to, in a project with several people (P-0145): a label matching `^[a-z0-9][a-z0-9-]{0,31}$`, never an account handle or a real name. The project lists it in config `people` (`shared_state_ownership.md` §3). Issued with `maintainer/issue_auth_code.py --holder <label>`. |
+
+`holder` is optional and needs no new schema. Verification checks the signature and the required keys, so clients before 0.58.0 accept a code that carries it and ignore the field. From 0.58.0 a present `holder` must match the pattern.
 
 **Schema 1 is retired (0.49.0, P-0132).** It had no `expiry` and no feed, so a
 schema-1 code never expired and skipped the revocation gate. Clients from
@@ -111,4 +114,5 @@ as the codes).
 
 | version | change |
 |---------|--------|
+| 1.1.0 | Optional payload field `holder` (0.58.0, P-0145). It names the person a code was issued to; a multi-person project identifies a clone's person by it. |
 | 1.0.0 | First version of this contract (0.49.0, P-0132): schema 1 retired, storage moved to `.governance/auth_code`, per-code `code_sha256` feed entries. Code schema 2 and feed schema 1 unchanged on the wire. |

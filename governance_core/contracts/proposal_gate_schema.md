@@ -1,6 +1,6 @@
 # Contract: Proposal Gate & Check Grammar
 
-**Version**: 1.3.0
+**Version**: 1.4.0
 **Status**: active
 **Owner**: core
 **Consumers**: all agents (write Approval Criteria + execution-class phase gates
@@ -147,6 +147,28 @@ approved only on the owner's own id-bound sentence.
     after the same file's `transition draft->pending` is flagged as a likely
     same-turn approval.
 
+**Approver role (P-0145), BLOCK, no exemption.** In a project whose config
+lists `people` (`shared_state_ownership.md` §3.1), approve also checks who is
+approving. Without `people` nothing here applies.
+
+- **Who.** The approver is this clone's person: the `holder` in its
+  authorization code, with the signature verified. A code without a holder,
+  or with a holder the config does not list, cannot approve; the refusal says
+  to re-issue the code with `--holder`.
+- **Predicate.** `people.may_approve(people, person, fm, scope_tokens)`:
+  - a person with `governance: true` may approve any proposal;
+  - anyone else only when the proposal's `agent` is one of theirs, no
+    `## Scope` file token is under `contracts/`, `agent_rules/` or
+    `constitution/`, and `handoff_to` is empty or one of their agents.
+- **Gate.** Right after the approval-signal check, before anything is written.
+  There is no `--allow-*` flag.
+- **Record.** The State Log line ends ` by <agent> (<person>)`.
+- **Limit.** The code identifies whose installation approves, not who is at
+  the keyboard; the signal duties above still apply.
+- **Audit Check 24 (WARN).** Every in-flight or archived `pending → approved`
+  line that names a person must name one `may_approve` allows for that
+  proposal. Lines without a person predate `people` and are not checked.
+
 ## 5. Workflow Execution declaration (opt-in — `orchestration: workflow`)
 
 A proposal whose frontmatter carries `orchestration: workflow` (frontmatter
@@ -212,6 +234,9 @@ whether the scale or cost is right. That stays the approver's call.
 
 ## 7. Versioning
 
+- **1.4.0** (2026-12-09, P-0145): §4 approver role, a BLOCK on approve in a
+  project with config `people` (`people.may_approve`, the code `holder`);
+  audit Check 24.
 - **1.3.0** (2026-11-30, P-0142): §4 owner approval signal, a BLOCK on approve
   with no exemption (`approval_signal_present`, config
   `proposal_approval_signals`, doctor WARN when the key is missing); audit
