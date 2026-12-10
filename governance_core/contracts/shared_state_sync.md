@@ -1,6 +1,6 @@
 # Contract: shared_state sync points
 
-**Version**: 1.0.1
+**Version**: 1.0.2
 **Status**: active
 **Owner**: core
 **Consumers**:
@@ -34,8 +34,8 @@ Several people may run a project's agents on several machines (P-0145, `shared_s
 
 | method | must |
 |--------|------|
-| `pull() -> None` | Bring the local copy up to date with the shared store, as one consistent snapshot. Never overwrite a local file whose local change has not been pushed. It may first publish such a change (one a failed hook push left behind) when the store still holds the base it was made on; raise only on a real conflict. |
-| `lock(op: str, actor: dict)` | Return a context manager that is exclusive across all machines. gc holds it from before `pull` until after `push`. If it raises, the command fails with nothing changed. |
+| `pull() -> None` | Bring the local copy up to date with the shared store, as one consistent snapshot. Never overwrite a local file whose local change has not been pushed. It may first publish such a change (one a failed hook push left behind) when the store still holds the base it was made on; raise only on a real conflict. Record that publish as the earlier edit's, not under the operation that is running; gc's journal already holds the edit's own line from when it was made. |
+| `lock(op: str, actor: dict)` | Return a context manager that is exclusive across all machines. gc holds it from before `pull` until after `push`. If taking it raises, the command fails with nothing changed. Leaving it must not raise when the release fails, because the change is already published by then: log the failure and let the lease free the lock. |
 | `push(paths: list[str], actor: dict) -> None` | Publish each shared_state path (relative, `/`-separated): a present file by its bytes, an absent one as a deletion. Raise to refuse, e.g. when the server's own check by person and path fails. |
 
 - **`actor`** is `{"agent": <name>, "person": <name or None>}`. `person` is None without config `people`.
@@ -104,5 +104,6 @@ SemVer. Minor = a new optional method or field. Major = a change to an existing 
 
 | version | change |
 |---------|--------|
+| 1.0.2 | From the first field run (#151), in 0.58.1. A change that `pull` publishes for a failed hook push is recorded as that earlier edit's. Leaving `lock` does not raise when the release fails; the lease frees the lock. |
 | 1.0.1 | Answers to the first backend review (#151), in 0.58.1. A failed `lock` fails the command with nothing changed (before 0.58.1 it surfaced unwrapped, still with nothing changed). `pull` may publish changes a failed hook push left behind. Spelled out: never send the code; lock order and how long gc holds the lock; journals only grow; hook pushes run without the lock; a machine joining with an older copy. |
 | 1.0.0 | First version (0.58.0, P-0145). |
