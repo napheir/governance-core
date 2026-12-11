@@ -17,6 +17,18 @@ an initial copy; `rotate_state.py` ships in `tools/`).
 - 改动摘要 / 涉及文件 / 关键决策 / 测试结果
 -->
 
+### 2026-12-11 — 发布 0.59.0（P-0146 第 1 阶段）
+
+- owner 说"确认发布"。
+  - 发布前：fetch 后远端没有新提交；版本 0.59.0；wheel 已核对（新 hook 和 manifest 条目都在，没有 `maintainer/`）。
+  - 推送 b63730b 和 12e4207（learned skill），打 tag v0.59.0（target 12e4207）。
+- CI 第一次失败：PyPI 发布要先做 sigstore 签名证明，透明日志服务（rekor.sigstore.dev）返回 500，属于外部故障，PyPI 上也确实没有这个版本。用 `gh run rerun --failed` 重跑后成功（run 48771180532）。
+- 核对：
+  - v0.59.0 为 Latest；
+  - PyPI simple 索引已有 wheel、sdist 和两份 provenance；JSON 接口刚发布时还返回缓存的 404。
+- #152：通知 deva-vani 升级并实现两个方法，进入第 2 阶段实地核对。
+- 另有一个查 OQ3 时发现的问题，已私下报给 owner，等 owner 决定。
+
 ### 2026-12-11 — P-0146 第 1 阶段：落后提示和未推送提示（0.59.0，本地提交）
 
 - deva-vani 在 #152 确认两个方法都能对上（第 0 阶段退出）：
@@ -43,19 +55,6 @@ an initial copy; `rotate_state.py` ships in `tools/`).
   - 已知限制里补上"读命令不拉取"一条。
 - 推到 master 后在 #152 发给 deva-vani，请他们对照后端核对，确认后才进入第 1 阶段写代码。
 - core-manual §22 第一行还写着契约 1.0.0，第 1 阶段一并改。
-
-### 2026-12-11 — #152：P-0146 起草并提交评审
-
-- owner："接#152，按你的建议来做"。
-- P-0146 的设计：
-  - 同步契约 1.1.0 加两个可选的后端方法：`behind()` 只问存储现在第几版、不下载；`unpublished()` 只查本机、不联网。后端不实现就和现在一样。
-  - `behind()` 落后时，proposal_lib 的 `list`、`show`，`notices.py list`，以及会话启动的提案列表都显示一行。
-  - `unpublished()` 有内容时，新增的 UserPromptSubmit hook `sync-status.py` 每轮显示一行，doctor 两项都报。
-  - 替 owner 定的：没推上去的编辑由后端报，不由 gc 在 clone 里另记，因为同一台电脑上的几个 clone 共用一份副本；先出契约，再写代码。
-  - OQ3：查清 rev 56 那次编辑为什么没推，放在第 1 阶段做。
-- 提交前各检查命令都试跑过（runtime import audit 是脚本式测试，命令已改对）；audit 0/80。
-- #152 已回复计划（issuecomment-7617700937）。
-- **待办**：owner 批准 P-0146 后，先在 #152 发契约草稿。
 
 ### 2026-12-10 — P-0145 第 3 阶段：deva-vani 实地测试通过；同步契约 1.0.2（本地提交）
 
