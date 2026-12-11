@@ -17,6 +17,19 @@ an initial copy; `rotate_state.py` ships in `tools/`).
 - 改动摘要 / 涉及文件 / 关键决策 / 测试结果
 -->
 
+### 2026-12-11 — #152：P-0146 起草并提交评审
+
+- owner："接#152，按你的建议来做"。
+- P-0146 的设计：
+  - 同步契约 1.1.0 加两个可选的后端方法：`behind()` 只问存储现在第几版、不下载；`unpublished()` 只查本机、不联网。后端不实现就和现在一样。
+  - `behind()` 落后时，proposal_lib 的 `list`、`show`，`notices.py list`，以及会话启动的提案列表都显示一行。
+  - `unpublished()` 有内容时，新增的 UserPromptSubmit hook `sync-status.py` 每轮显示一行，doctor 两项都报。
+  - 替 owner 定的：没推上去的编辑由后端报，不由 gc 在 clone 里另记，因为同一台电脑上的几个 clone 共用一份副本；先出契约，再写代码。
+  - OQ3：查清 rev 56 那次编辑为什么没推，放在第 1 阶段做。
+- 提交前各检查命令都试跑过（runtime import audit 是脚本式测试，命令已改对）；audit 0/80。
+- #152 已回复计划（issuecomment-7617700937）。
+- **待办**：owner 批准 P-0146 后，先在 #152 发契约草稿。
+
 ### 2026-12-11 — 发布 0.58.1；P-0145 记为已实施并归档；#152 待定
 
 - owner 说"确认发布"。
