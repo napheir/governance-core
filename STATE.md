@@ -17,6 +17,16 @@ an initial copy; `rotate_state.py` ships in `tools/`).
 - 改动摘要 / 涉及文件 / 关键决策 / 测试结果
 -->
 
+### 2026-12-11 — P-0146 获批；第 0 阶段：同步契约 1.1.0
+
+- owner："批准 P-0146"（三个待定问题按默认）。已转为 approved，再转为 in-progress。
+- `contracts/shared_state_sync.md` 1.1.0：
+  - §2 新增两个可选方法 `behind()` 和 `unpublished()`，都按整台电脑回答；抛异常视同 None；
+  - §3 新增调用点：读命令和会话启动的提案列表调 `behind()`，每轮对话调 `unpublished()`，doctor 两个都调；
+  - 已知限制里补上"读命令不拉取"一条。
+- 推到 master 后在 #152 发给 deva-vani，请他们对照后端核对，确认后才进入第 1 阶段写代码。
+- core-manual §22 第一行还写着契约 1.0.0，第 1 阶段一并改。
+
 ### 2026-12-11 — #152：P-0146 起草并提交评审
 
 - owner："接#152，按你的建议来做"。

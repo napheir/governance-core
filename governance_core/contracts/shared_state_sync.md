@@ -1,12 +1,13 @@
 # Contract: shared_state sync points
 
-**Version**: 1.0.2
+**Version**: 1.1.0
 **Status**: active
 **Owner**: core
 **Consumers**:
 - `governance_core/shared_sync.py` (implementation);
-- `tools/proposal_lib.py`, `tools/notices.py` (transactions);
+- `tools/proposal_lib.py`, `tools/notices.py` (transactions; the behind line on reads);
 - `governance_core/ownership.py`, `hooks/own-write-journal.py`, `hooks/own-write-journal-failure.py`, `hooks/foreign-change-notice.py` (hook pushes, SessionStart pull);
+- `hooks/session-context.py` (the behind line at SessionStart), `hooks/sync-status.py` (the unpublished line at each prompt);
 - `governance_core/installer.py` (doctor);
 - a project's own backend module and its own libs (§2, §4).
 
@@ -38,6 +39,15 @@ Several people may run a project's agents on several machines (P-0145, `shared_s
 | `lock(op: str, actor: dict)` | Return a context manager that is exclusive across all machines. gc holds it from before `pull` until after `push`. If taking it raises, the command fails with nothing changed. Leaving it must not raise when the release fails, because the change is already published by then: log the failure and let the lease free the lock. |
 | `push(paths: list[str], actor: dict) -> None` | Publish each shared_state path (relative, `/`-separated): a present file by its bytes, an absent one as a deletion. Raise to refuse, e.g. when the server's own check by person and path fails. |
 
+**Optional methods (1.1.0, P-0146).** A backend may implement either, both or neither. Without them gc behaves as in 1.0. gc treats an exception from either as None.
+
+| method | must |
+|--------|------|
+| `behind() -> int \| None` | Say how many store revisions this machine's copy lacks: 0 when it is current, None when the backend cannot tell. Download no files. Answer quickly: gc calls it on read commands and at SessionStart, so on a slow or unreachable link return None rather than wait. |
+| `unpublished() -> list[str] \| None` | List the carried shared_state paths (relative, `/`-separated) whose local bytes differ from what this machine last pulled or pushed: edits the store does not have yet, whatever the reason (a failed hook push, or none attempted). None when the backend cannot tell. Local only: no network. gc calls it at every prompt. |
+
+- Both answer for the machine, not the clone: the clones on one machine share one copy.
+
 - **`actor`** is `{"agent": <name>, "person": <name or None>}`. `person` is None without config `people`.
 - **What to carry.** At least:
   - the `proposals/` tree and its ledger;
@@ -64,6 +74,9 @@ Several people may run a project's agents on several machines (P-0145, `shared_s
 | `proposal_lib` create, transition, link, handoff, orchestrate, archive, migrate-ledger; `notices.py ack` | `lock` -> `pull` -> the change -> `push` of what changed | A failed `pull`: nothing changes and the command fails. A refused `push`: every file the change touched is put back, the clone's last-seen manifest included, and the command fails. |
 | own-write journal hooks (Edit/Write and shell writes of partition files) | `push` of the edited files, the journal and any notice | Logged. The change stays local for the backend to publish later. |
 | SessionStart (`foreign-change-notice.py`) | `pull`, then `push` of the notices the scan wrote | A failed `pull` adds one line: the session reads the local copy as it was. A failed `push` is logged. |
+| `proposal_lib` list and show; `notices.py list`; SessionStart proposal list (`session-context.py`) | `behind()`, if the backend has it | None, 0 or an exception: nothing is shown. N > 0: one line before the output, `[shared_state] this copy is N revision(s) behind the store; ...`. The command itself never fails. |
+| every prompt (`sync-status.py`, UserPromptSubmit) | `unpublished()`, if the backend has it | None, an empty list or an exception: nothing is shown. Otherwise one line for the owner and the agent, `[shared_state] N edit(s) on this machine are not in the store yet: <up to 5 paths> ...`, until the edits are published. The prompt is never blocked. |
+| doctor | `behind()` and `unpublished()`, if present | The same lines, as WARN. |
 
 - **What changed.** Each gc writer calls `shared_sync.note_write(path)` before it changes a file. The paths whose bytes differ afterwards are pushed, plus any file a hook names explicitly (a tool already changed it).
 - **Ids stay unique.** `create` allocates the next id inside `lock`, after `pull`, so the ledger is current. This holds as long as `lock` is exclusive across machines.
@@ -80,7 +93,8 @@ Several people may run a project's agents on several machines (P-0145, `shared_s
   - Resetting `state_seen.json` would turn that scan into a first run that accepts everything silently.
   - Leftover `.governance/pending_writes/` files are harmless: they are keyed by tool call and pruned after 24 h. Delete them only while no session runs.
 - **Known limits.**
-  - SessionStart hooks run in parallel. The proposal list (`session-context.py`) may show the copy from before the pull.
+  - SessionStart hooks run in parallel. The proposal list (`session-context.py`) may show the copy from before the pull; with `behind()` it then says so.
+  - Reads do not pull. A long session reads the copy from its last pull or lib write; with `behind()`, reads say how far behind it is.
   - Hooks push without the lock. Two machines can push the same file outside a transaction only for a person's own partition files and the notices of their own SessionStart; the backend decides how to merge such a race.
 
 ## 4. Consumer libs
@@ -104,6 +118,7 @@ SemVer. Minor = a new optional method or field. Major = a change to an existing 
 
 | version | change |
 |---------|--------|
+| 1.1.0 | Optional `behind()` and `unpublished()` (#152, P-0146, in 0.59.0). Reads and the SessionStart proposal list say when the copy is behind the store; every prompt says when this machine holds unpublished edits; doctor reports both. |
 | 1.0.2 | From the first field run (#151), in 0.58.1. A change that `pull` publishes for a failed hook push is recorded as that earlier edit's. Leaving `lock` does not raise when the release fails; the lease frees the lock. |
 | 1.0.1 | Answers to the first backend review (#151), in 0.58.1. A failed `lock` fails the command with nothing changed (before 0.58.1 it surfaced unwrapped, still with nothing changed). `pull` may publish changes a failed hook push left behind. Spelled out: never send the code; lock order and how long gc holds the lock; journals only grow; hook pushes run without the lock; a machine joining with an older copy. |
 | 1.0.0 | First version (0.58.0, P-0145). |
