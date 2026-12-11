@@ -54,6 +54,11 @@ def main(argv=None) -> int:
         return 2
     shared = ownership.shared_root(root)
     me = topo["self"]
+    if args.cmd == "list":
+        # P-0146: reads never pull; say first when this copy lags the store.
+        behind = shared_sync.behind_note(root)
+        if behind:
+            _out(behind)
     if args.cmd == "list" and args.recent:
         agents = topo["agents"] if args.all else [args.agent or me]
         total = 0

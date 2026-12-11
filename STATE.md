@@ -17,6 +17,23 @@ an initial copy; `rotate_state.py` ships in `tools/`).
 - 改动摘要 / 涉及文件 / 关键决策 / 测试结果
 -->
 
+### 2026-12-11 — P-0146 第 1 阶段：落后提示和未推送提示（0.59.0，本地提交）
+
+- deva-vani 在 #152 确认两个方法都能对上（第 0 阶段退出）：
+  - `behind()` 走一个只返回计数器的新接口，有自己的短超时、不重发；他们自己的推送会扣掉，不会显示"落后 1"；
+  - `unpublished()` 用每台电脑一份的基线在本地比较。
+- 实现：
+  - `shared_sync.behind_note()` 和 `unpublished_note()`：没有后端、没有该方法、返回 0 或 None、抛异常时，都不显示；
+  - `proposal_lib` 的 `list`、`show`，`notices.py list`，`session-context.py` 显示落后提示；
+  - 新增 `hooks/sync-status.py`（UserPromptSubmit），每轮显示未推送提示，已登记到 manifest 和 `FAIL_OPEN_GC_IMPORTERS`；
+  - doctor 两项都以 WARN 显示。
+- 测试：新增 15 个，全套 952 通过；maintainer 5、command-guard 42/42、边界守卫 85/85、导入审计 14/14。
+  - 校准：后端报落后 3 时，HEAD 的 `list` 不显示，新代码显示。
+  - wheel 里有新 hook 和它的 manifest 条目。
+- OQ3（rev 56）：可能是钩子推送失败（只写到 stderr），也可能根本没尝试推送（PreToolUse 没有记录到那次写入）。他们的服务器当时不记被拒的推送，事后无法确定。从 0.59.0 起，两种情况都会显示未推送提示。
+- 手册 §22 已补；版本 0.59.0。
+- **待办**：发布 0.59.0 要 owner 确认；第 2 阶段等 deva-vani 实地核对。
+
 ### 2026-12-11 — P-0146 获批；第 0 阶段：同步契约 1.1.0
 
 - owner："批准 P-0146"（三个待定问题按默认）。已转为 approved，再转为 in-progress。
@@ -39,22 +56,6 @@ an initial copy; `rotate_state.py` ships in `tools/`).
 - 提交前各检查命令都试跑过（runtime import audit 是脚本式测试，命令已改对）；audit 0/80。
 - #152 已回复计划（issuecomment-7617700937）。
 - **待办**：owner 批准 P-0146 后，先在 #152 发契约草稿。
-
-### 2026-12-11 — 发布 0.58.1；P-0145 记为已实施并归档；#152 待定
-
-- owner 说"确认发布"。
-  - 发布前：fetch 后远端没有新提交；干净构建的 wheel 只含 `governance_core*`，契约是 1.0.2，加锁失败的修复在里面，没有 `maintainer/`。
-  - 推送 4 个本地提交，打 tag v0.58.1（target 25f7aa4），CI 成功。
-  - 核对：v0.58.1 为 Latest；PyPI `/0.58.1/json` 有 wheel 和 sdist。
-- P-0145：
-  - 对整段提交（eb79a43..25f7aa4）做了 reconcile：Scope 里只有 `contracts/execution_files.md` 没动，这是 As-built 第 3 条有意为之。
-  - 记为已实施（25f7aa4），归档；归档前查过，没有个人账号、码或地址。audit 0/79。
-- #151：对方的实地测试报告已在 issuecomment-7617375276 回复；发布通知随后发出。
-- **新 issue #152**（deva-vani，不急）：
-  1. `list`、`show` 等只读命令用的是上次拉取的副本；
-  2. 钩子推送失败时 agent 看不到。已核实：钩子没有配置 logging，警告只到 stderr，钩子以 0 退出，Claude Code 不显示。
-
-  要不要接、选哪种做法，等 owner 定。
 
 ### 2026-12-10 — P-0145 第 3 阶段：deva-vani 实地测试通过；同步契约 1.0.2（本地提交）
 

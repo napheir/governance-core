@@ -1311,7 +1311,7 @@ On Windows the command is `C:/Users/<you>/.venvs/gc/Scripts/python.exe "C:/Users
 
 ## 22. Several people, several machines (P-0145, v0.58.0)
 
-Contracts: `contracts/shared_state_ownership.md` §3.1 (1.5.0), `contracts/shared_state_sync.md` (1.0.0), `contracts/proposal_gate_schema.md` §4 (1.4.0), `contracts/authorization_schema.md` §1.1 (1.1.0). Without the two config keys below nothing changes.
+Contracts: `contracts/shared_state_ownership.md` §3.1 (1.5.0), `contracts/shared_state_sync.md` (1.1.0), `contracts/proposal_gate_schema.md` §4 (1.4.0), `contracts/authorization_schema.md` §1.1 (1.1.0). Without the two config keys below nothing changes.
 
 **1. Name each person in their code.** The gc owner issues every person their own code with a label:
 
@@ -1349,6 +1349,10 @@ python maintainer/issue_auth_code.py --consumer-id <project> --holder dv-2 --out
 - Every proposal change and notice ack runs as lock, pull, change, push. A failed lock or pull changes nothing (0.58.1); a refused push puts the files back. Either way the command fails with the reason.
 - Edits of partition files are pushed by the journal hooks, fail-open. SessionStart pulls first; if that fails, the session says it reads the local copy.
 - doctor prints `shared_state sync: Backend from tools/shared_state_backend.py`, or a WARN when the backend does not load.
+- **Stale or unpublished copies (0.59.0, P-0146).** Reads never pull, and a failed hook push leaves the edit local. A backend can implement two optional methods so the copy's state becomes visible:
+  - `behind()`: how many store revisions this machine's copy lacks. It must answer quickly and download nothing. `proposal_lib list` and `show`, `notices.py list` and the SessionStart proposal list then print `[shared_state] this copy is N revision(s) behind the store; ...`.
+  - `unpublished()`: carried paths this machine changed that the store lacks, computed locally. The `sync-status.py` hook then prints `[shared_state] N edit(s) on this machine are not in the store yet: ...` at every prompt until they are published.
+  - doctor prints both as WARN. Without the methods nothing is shown, as before.
 - **From the first field run (two machines over a lossy private link).** The backend's own design decides whether sync works in practice:
   - give each request a generous timeout, and use a lease long enough for the slowest command (for example 60 s per request and a 300 s lease);
   - make requests safe to resend: a lock request carries an id, so a resend gets back the same lease, and a push the store already holds is a no-op;

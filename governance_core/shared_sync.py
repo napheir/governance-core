@@ -15,7 +15,10 @@ gc calls the backend at fixed points:
   SyncError, so the local copy never keeps a change the backend refused;
 - the own-write journal hooks and the SessionStart scan push what they wrote
   (`hook_push`), fail-open;
-- SessionStart pulls once (`session_pull`), fail-open.
+- SessionStart pulls once (`session_pull`), fail-open;
+- reads, SessionStart, every prompt and doctor ask the optional `behind()`
+  and `unpublished()` for a one-line hint (`behind_note`,
+  `unpublished_note`, P-0146); these never fail the caller.
 
 Writers call `note_write(path)` before they change a file; outside a
 transaction it does nothing. Without the config key every call is a no-op
@@ -37,6 +40,8 @@ logger = logging.getLogger("governance_core.shared_sync")
 SYNC_KEY = "shared_state_sync"
 SYNC_FIELDS = ("module", "class", "options")
 BACKEND_METHODS = ("pull", "lock", "push")
+OPTIONAL_METHODS = ("behind", "unpublished")
+NOTE_PATHS_SHOWN = 5  # contract §3: "up to 5 paths"
 
 
 class SyncError(RuntimeError):
@@ -287,3 +292,57 @@ def session_pull(project_root: Path) -> str:
     except Exception as exc:  # noqa: BLE001 - never break SessionStart
         return (f"[shared_state] could not pull from the sync backend ({exc}); "
                 f"this session reads the local copy as it was")
+
+
+def _ask(project_root: Path, method: str) -> Any:
+    """The backend's answer to optional `method` (OPTIONAL_METHODS), or None.
+
+    None without a backend, when the backend lacks the method, or when
+    loading or calling it raises: the answer is only a hint and never fails
+    the caller (contracts/shared_state_sync.md §2, 1.1.0).
+    """
+    try:
+        sync = load_sync(Path(project_root))
+        if (isinstance(sync, LocalSync) or not hasattr(sync, method)
+                or not callable(getattr(sync, method))):
+            return None
+        return getattr(sync, method)()
+    except Exception:  # noqa: BLE001 - a hint, never a failure
+        return None
+
+
+def _ascii(text: str) -> str:
+    """`text` with non-ASCII characters escaped (logs and outputs are ASCII)."""
+    return text.encode("ascii", "backslashreplace").decode("ascii")
+
+
+def behind_note(project_root: Path) -> str:
+    """One line when the backend says this copy lags the store, else "".
+
+    Shown by read commands, the SessionStart proposal list and doctor
+    (contracts/shared_state_sync.md §3). Never raises.
+    """
+    count = _ask(project_root, "behind")
+    if isinstance(count, bool) or not isinstance(count, int) or count <= 0:
+        return ""
+    return (f"[shared_state] this copy is {count} revision(s) behind the store; "
+            f"what is shown may be out of date. Lib writes pull first; the "
+            f"backend's own pull refreshes the copy.")
+
+
+def unpublished_note(project_root: Path) -> str:
+    """One line when the backend reports edits the store lacks, else "".
+
+    Shown at every prompt (hooks/sync-status.py) and by doctor
+    (contracts/shared_state_sync.md §3). Never raises.
+    """
+    paths = _ask(project_root, "unpublished")
+    if not isinstance(paths, (list, tuple)) or not paths:
+        return ""
+    names = [_ascii(str(p)) for p in paths]
+    shown = ", ".join(names[:NOTE_PATHS_SHOWN])
+    if len(names) > NOTE_PATHS_SHOWN:
+        shown += f" (+{len(names) - NOTE_PATHS_SHOWN} more)"
+    return (f"[shared_state] {len(names)} edit(s) on this machine are not in the "
+            f"store yet: {shown}. Other machines do not see them until they are "
+            f"published, for example by the next lib write.")

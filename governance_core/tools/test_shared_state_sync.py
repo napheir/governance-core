@@ -11,16 +11,24 @@ Run from repo root:
 """
 from __future__ import annotations
 
+import argparse
 import json
+import os
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-from governance_core import auth, ownership, people, shared_sync
+from governance_core import auth, installer, ownership, people, shared_sync
 from governance_core.auth import codec, store
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+_HERE = Path(__file__).resolve().parent
+_HOOKS = next(p for p in (_HERE.parent / "hooks", _HERE.parent / ".claude" / "hooks")
+              if (p / "_guard_common.py").is_file())
+sys.path.insert(0, str(_HERE))
+import notices  # noqa: E402
 import proposal_lib as pl  # noqa: E402
 
 FEED = "https://example.invalid/revocation.json"
@@ -45,6 +53,17 @@ class Backend:
         self.server = Path(options["server"])
         self.fail = options["fail"]
         self.calls = Path(options["calls"])
+        # P-0146: the optional methods exist only when the test asks for them.
+        for name in ("behind", "unpublished"):
+            if name in options:
+                setattr(self, name, self._answer(options[name]))
+
+    def _answer(self, value):
+        def answer():
+            if value == "raise":
+                raise OSError("store unreachable")
+            return value
+        return answer
 
     def _log(self, line):
         with open(self.calls, "a", encoding="utf-8") as f:
@@ -97,8 +116,12 @@ def seed(monkeypatch: pytest.MonkeyPatch) -> bytes:
 
 
 def _machine(tmp_path: Path, name: str, clone_dir: str, holder: str, seed: bytes,
-             sync: bool = True, fail: str = "") -> Path:
-    """A project on its own machine: config, fake backend, signed code."""
+             sync: bool = True, fail: str = "", hints: dict | None = None) -> Path:
+    """A project on its own machine: config, fake backend, signed code.
+
+    `hints` adds the optional backend methods (P-0146), e.g.
+    {"behind": 3, "unpublished": ["proposals/core/x.md"]}; "raise" makes one raise.
+    """
     root = tmp_path / name / clone_dir
     (root / ".governance").mkdir(parents=True)
     (root / "tools").mkdir()
@@ -111,7 +134,8 @@ def _machine(tmp_path: Path, name: str, clone_dir: str, holder: str, seed: bytes
         cfg["shared_state_sync"] = {
             "module": "tools/fake_sync.py", "class": "Backend",
             "options": {"server": str(tmp_path / "server" / "shared_state"),
-                        "fail": fail, "calls": str(root / "calls.log")}}
+                        "fail": fail, "calls": str(root / "calls.log"),
+                        **(hints or {})}}
     (root / ".governance" / "config.json").write_text(json.dumps(cfg),
                                                       encoding="utf-8")
     payload = codec.canonical_payload("acme", "2026-12-08", "2099-01-01",
@@ -331,3 +355,98 @@ def test_no_backend_is_a_no_op(tmp_path: Path, seed: bytes) -> None:
     assert isinstance(shared_sync.load_sync(root), shared_sync.LocalSync)
     with shared_sync.transaction(root, "noop"):
         assert shared_sync._STACK == []
+
+
+# --- P-0146: behind() and unpublished() hints ------------------------------------------------
+
+def _run_hook(root: Path, name: str, cwd: Path | None = None) -> subprocess.CompletedProcess:
+    """Run a shipped hook from `root`/.claude/hooks, as Claude Code would."""
+    hooks = root / ".claude" / "hooks"
+    hooks.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(_HOOKS / name, hooks / name)
+    env = dict(os.environ, PYTHONIOENCODING="utf-8")
+    return subprocess.run([sys.executable, str(hooks / name)], input="{}",
+                          capture_output=True, encoding="utf-8", env=env,
+                          cwd=str(cwd or root), timeout=60)
+
+
+def test_behind_line_on_list_show_and_notices(tmp_path: Path, seed: bytes, on,
+                                              capsys: pytest.CaptureFixture) -> None:
+    a = _machine(tmp_path, "A", "proj", "dv-1", seed, hints={"behind": 3})
+    on(a, "core")
+    pl.create_proposal("from_a", "From A")
+    capsys.readouterr()
+    assert pl._cmd_list(argparse.Namespace(include_terminal=False)) == 0
+    first = capsys.readouterr().out.split("\n")[0]
+    assert first.startswith("[shared_state] this copy is 3 revision(s) behind the store")
+    assert pl._cmd_show(argparse.Namespace(id="P-0001")) == 0
+    assert capsys.readouterr().out.startswith("[shared_state] this copy is 3 revision(s)")
+    assert notices.main(["--project-root", str(a), "list"]) == 0
+    assert capsys.readouterr().out.startswith("[shared_state] this copy is 3 revision(s)")
+
+
+@pytest.mark.parametrize("value", [0, None, "raise", True, "3"])
+def test_behind_says_nothing_unless_a_positive_count(tmp_path: Path, seed: bytes, on,
+                                                     capsys: pytest.CaptureFixture,
+                                                     value) -> None:
+    a = _machine(tmp_path, "A", "proj", "dv-1", seed, hints={"behind": value})
+    on(a, "core")
+    assert shared_sync.behind_note(a) == ""
+    assert pl._cmd_list(argparse.Namespace(include_terminal=False)) == 0
+    assert "[shared_state]" not in capsys.readouterr().out
+
+
+def test_behind_and_unpublished_are_silent_without_the_methods(tmp_path: Path,
+                                                                seed: bytes) -> None:
+    """A 1.0 backend (no optional methods) and no backend behave as in 0.58.1."""
+    plain = _machine(tmp_path, "A", "proj", "dv-1", seed)
+    none = _machine(tmp_path, "C", "proj", "dv-1", seed, sync=False)
+    for root in (plain, none):
+        assert shared_sync.behind_note(root) == ""
+        assert shared_sync.unpublished_note(root) == ""
+
+
+def test_behind_line_at_session_start(tmp_path: Path, seed: bytes) -> None:
+    a = _machine(tmp_path, "A", "proj", "dv-1", seed, hints={"behind": 2})
+    subprocess.run(["git", "init", "-q", str(a)], check=True, timeout=60)
+    res = _run_hook(a, "session-context.py")
+    assert res.returncode == 0, res.stderr
+    assert "[shared_state] this copy is 2 revision(s) behind the store" in res.stdout
+
+
+def test_unpublished_line_from_the_prompt_hook(tmp_path: Path, seed: bytes) -> None:
+    paths = [f"proposals/core/p-000{i}-x.md" for i in range(1, 8)]
+    a = _machine(tmp_path, "A", "proj", "dv-1", seed, hints={"unpublished": paths})
+    res = _run_hook(a, "sync-status.py")
+    assert res.returncode == 0, res.stderr
+    out = json.loads(res.stdout)
+    note = out["systemMessage"]
+    assert out["hookSpecificOutput"] == {"hookEventName": "UserPromptSubmit",
+                                         "additionalContext": note}
+    assert note.startswith("[shared_state] 7 edit(s) on this machine are not in the store yet")
+    assert "p-0005-x.md (+2 more)" in note and "p-0006-x.md" not in note
+    assert note.isascii()
+
+
+@pytest.mark.parametrize("hints,sync", [
+    ({"unpublished": []}, True),
+    ({"unpublished": None}, True),
+    ({"unpublished": "raise"}, True),
+    ({}, True),
+    ({"unpublished": ["proposals/core/x.md"]}, False),
+])
+def test_unpublished_hook_is_silent_otherwise(tmp_path: Path, seed: bytes, hints: dict,
+                                              sync: bool) -> None:
+    a = _machine(tmp_path, "A", "proj", "dv-1", seed, sync=sync, hints=hints)
+    res = _run_hook(a, "sync-status.py")
+    assert res.returncode == 0, res.stderr
+    assert res.stdout == ""
+
+
+def test_unpublished_and_behind_in_doctor(tmp_path: Path, seed: bytes) -> None:
+    a = _machine(tmp_path, "A", "proj", "dv-1", seed,
+                 hints={"behind": 1, "unpublished": ["notices/core/n.json"]})
+    cfg = json.loads((a / ".governance" / "config.json").read_text(encoding="utf-8"))
+    warns = [text for ok, text in installer.collaboration_findings(a, cfg) if not ok]
+    assert any(t.startswith("[shared_state] this copy is 1 revision(s)") for t in warns)
+    assert any(t.startswith("[shared_state] 1 edit(s) on this machine") for t in warns)

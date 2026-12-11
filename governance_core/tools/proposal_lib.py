@@ -2312,7 +2312,19 @@ def _cmd_path(args):
     return 0
 
 
+def _print_behind_note() -> None:
+    """P-0146: say first when this shared_state copy lags the store.
+
+    Reads never pull; the optional backend `behind()` tells whether what
+    follows may be out of date (contracts/shared_state_sync.md §3).
+    """
+    note = shared_sync.behind_note(REPO_ROOT)
+    if note:
+        print(note)
+
+
 def _cmd_list(args):
+    _print_behind_note()
     in_flight = _scan_in_flight_paths()
     archive = _scan_archive_paths() if args.include_terminal else []
     rows = []
@@ -2340,6 +2352,7 @@ def _cmd_list(args):
 
 
 def _cmd_show(args):
+    _print_behind_note()
     path = find_by_id(args.id)
     if path is None:
         print(f"[NOT FOUND] {args.id}", file=sys.stderr)

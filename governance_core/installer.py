@@ -1611,6 +1611,11 @@ def collaboration_findings(project_root: Path, cfg: dict) -> list[tuple[bool, st
             backend = shared_sync.load_sync(project_root)
             out.append((True, f"shared_state sync: {type(backend).__name__} "
                               f"from {cfg[shared_sync.SYNC_KEY]['module']}"))
+            # P-0146: the optional behind()/unpublished() hints, as WARN.
+            for note in (shared_sync.behind_note(project_root),
+                         shared_sync.unpublished_note(project_root)):
+                if note:
+                    out.append((False, note))
         except Exception as exc:  # noqa: BLE001 - report any load failure
             out.append((False, f"shared_state sync backend does not load: {exc} "
                                f"(contracts/shared_state_sync.md)"))

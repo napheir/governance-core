@@ -68,6 +68,10 @@ FAIL_OPEN_GC_IMPORTERS: frozenset[str] = frozenset({
     # P-0138: the PostToolUseFailure twin of own-write-journal.py; same
     # guarded import inside main()'s try, same silent exit 0 on any failure.
     "own-write-journal-failure.py",
+    # P-0146: the UserPromptSubmit unpublished-edits line imports
+    # governance_core.shared_sync inside main()'s try; any failure exits 0
+    # without output, so a broken package silences it -- never blocks a prompt.
+    "sync-status.py",
 })
 
 # Fail-CLOSED governance_core importers grandfathered pending a

@@ -662,6 +662,23 @@ def _check_open_handoffs(root, role):
             + ", ".join(sorted(rows)))
 
 
+def _check_sync_behind(root):
+    """P-0146: one line when this shared_state copy lags the sync store.
+
+    This hook runs in parallel with the SessionStart pull, so the proposal
+    list above may come from the copy before it; the optional backend
+    `behind()` says so (contracts/shared_state_sync.md §3). The import is
+    guarded: any failure means no line, never a broken SessionStart.
+    """
+    try:
+        from pathlib import Path
+        from governance_core import shared_sync
+        note = shared_sync.behind_note(Path(root))
+    except Exception:
+        return ""
+    return f"  {note}" if note else ""
+
+
 def main():
     """Output session context on startup."""
     try:
@@ -677,6 +694,7 @@ def main():
     state_summary = _read_recent_state(root)
     proposals = _check_proposals(root, role)
     open_handoffs = _check_open_handoffs(root, role)  # sender-anchored debt
+    sync_behind = _check_sync_behind(root)
     git_hygiene = _check_git_hygiene(root)
     skill_drift = _check_skill_drift(root)
     cross_clone_drift = _check_cross_clone_drift(root, is_core)
@@ -690,6 +708,8 @@ def main():
     ]
     if proposals:
         output.append(proposals)
+    if sync_behind:
+        output.append(sync_behind)
     if open_handoffs:
         output.append(open_handoffs)
     if git_hygiene:
